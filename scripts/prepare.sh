@@ -112,32 +112,109 @@ mkdir -p dl
 curl -fsSL --retry 3 https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.70.tar.xz -o dl/linux-6.18.70.tar.xz
 printf '%s\n' '92226180b2aebb92a50e71842f84d94d032ac5bbca38adbb9fd975ddeba4c31c  dl/linux-6.18.70.tar.xz' | sha256sum -c
 
-# Do not replay a backport already present in the exact verified stable tarball.
-# Require the pinned patch blob and every old/new hunk context before omitting it.
+# Reconcile only known .67 -> .70 differences, pinned on both sides.
+# Independent complete clean-tar patch run: 244/275/82/4, zero fuzz/rejects.
 python3 - <<'PY'
 from pathlib import Path
 import hashlib, re, tarfile
-p=Path('target/linux/generic/backport-6.18/736-v7.4-net-ethernet-mtk_eth_soc-reset-dma_addr-for-every-RX.patch')
-b=p.read_bytes()
-assert hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()=='3b786403aaf3ecd7a245eb4703ce93208d57d6e9'
-with tarfile.open('dl/linux-6.18.70.tar.xz','r:xz') as archive:
-    s=archive.extractfile('linux-6.18.70/drivers/net/ethernet/mediatek/mtk_eth_soc.c').read()
-assert hashlib.sha1(b'blob '+str(len(s)).encode()+b'\0'+s).hexdigest()=='e6180bf39411ef68c109412e3dfc6e7c57dcfdb7'
-hunks=re.split(rb'^@@[^\n]*@@[^\n]*\n', b, flags=re.M)[1:]
-assert len(hunks)==2
+def blob(b):
+    return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+
+sources = {
+    'drivers/net/ethernet/mediatek/mtk_eth_soc.c': 'e6180bf39411ef68c109412e3dfc6e7c57dcfdb7',
+    'drivers/net/phy/phy_device.c': '879e4b0c89293f0e9956226ebf58da765434a4b8',
+    'drivers/usb/host/xhci.h': 'dc3225d2ef091e5b79f5b46947b1d88c64d3d93d',
+    'drivers/usb/host/xhci.c': '341939a92b2416ea4a8d007c584a13dd022790f7',
+    'drivers/usb/host/xhci-ring.c': '053f751c12a15feb7b3d5a81142aeb8e6a9c11fa',
+    'mm/execmem.c': 'be9b4e5ea37a1a74c4a03e7d4c17c3a3d1d26f5e',
+}
+data = {}
+with tarfile.open('dl/linux-6.18.70.tar.xz', 'r|xz') as archive:
+    for member in archive:
+        name = member.name.removeprefix('linux-6.18.70/')
+        if name in sources:
+            assert member.isfile() and name not in data
+            data[name] = archive.extractfile(member).read()
+            assert blob(data[name]) == sources[name], name
+assert set(data) == set(sources), set(sources)-set(data)
+base = Path('target/linux/generic/backport-6.18')
+p = base/'736-v7.4-net-ethernet-mtk_eth_soc-reset-dma_addr-for-every-RX.patch'
+b = p.read_bytes()
+assert blob(b) == '3b786403aaf3ecd7a245eb4703ce93208d57d6e9'
+s = data['drivers/net/ethernet/mediatek/mtk_eth_soc.c']
+hunks = re.split(rb'^@@[^\n]*@@[^\n]*\n', b, flags=re.M)[1:]
+assert len(hunks) == 2
 for i,h in enumerate(hunks,1):
-    lines=[x for x in h.splitlines(keepends=True) if x[:1] in (b' ',b'-',b'+')]
-    before=b''.join(x[1:] for x in lines if x[:1]!=b'+')
-    after=b''.join(x[1:] for x in lines if x[:1]!=b'-')
-    assert before and after and s.count(before)==0 and s.count(after)==1, (i,s.count(before),s.count(after))
-    print(f'736 hunk {i} is already applied exactly once in pinned kernel')
+    lines = [x for x in h.splitlines(keepends=True) if x[:1] in (b' ',b'-',b'+')]
+    before = b''.join(x[1:] for x in lines if x[:1] != b'+')
+    after = b''.join(x[1:] for x in lines if x[:1] != b'-')
+    assert before and after and s.count(before) == 0 and s.count(after) == 1, (i,s.count(before),s.count(after))
+    print(f'736 hunk {i} already applied exactly once')
 p.unlink()
+
+# Move the exact stable lockdep fix into the new helper; do not revert it.
+p = base/'786-01-v7.4-net-phy-add-phy_detach_internal-helper.patch'
+b = p.read_bytes()
+assert blob(b) == '3b980dbaead6890ab1d49d37e9aa12766acbcb29'
+old = b'\t\thwprov = rtnl_dereference(dev->hwprov);\n'
+new = b'\t\t/* Drivers may detach without RTNL while dev is unregistered,\n\t\t * but then nothing else can reach hwprov.\n\t\t */\n\t\thwprov = rcu_dereference_protected(dev->hwprov,\n\t\t\t\t\t\t   lockdep_rtnl_is_held() ||\n\t\t\t\t\t\t   dev->reg_state != NETREG_REGISTERED);\n'
+s = data['drivers/net/phy/phy_device.c']
+assert s.count(old) == 0 and s.count(new) == 1
+for sign in (b'+',b'-'):
+    assert b.count(sign+old) == 1
+    b = b.replace(sign+old,b''.join(sign+l for l in new.splitlines(keepends=True)),1)
+assert b.count(b'@@ -1612,6 +1612,95 @@') == 1
+assert b.count(b'@@ -1821,83 +1910,6 @@') == 1
+b = b.replace(b'@@ -1612,6 +1612,95 @@',b'@@ -1612,6 +1612,100 @@',1).replace(b'@@ -1821,83 +1910,6 @@',b'@@ -1821,88 +1915,6 @@',1)
+assert blob(b) == 'e84488d7bf4016579f84639b4a7ec589d33822d4'
+p.write_bytes(b)
+print('786-01 rebased retaining .70 RCU locking fix')
+
+# Both xHCI changes (042aad8d / 7e0ef433) are superseded by .70, including
+# HID enumeration/ep0 disconnect follow-up 6895dbdc. Exact source blobs
+# above are mandatory, so no older endpoint state machine is replayed.
+h = data['drivers/usb/host/xhci.h']
+c = data['drivers/usb/host/xhci.c']
+r = data['drivers/usb/host/xhci-ring.c']
+for marker in (b'unsigned int\t\tconnected:1;', b'#define EP_DROP_PENDING\t\tBIT(9)'):
+    assert h.count(marker) == 1, marker
+for marker in (b'if (ep->ep_state & (EP_CLEARING_TT | EP_DROP_PENDING)) {', b'virt_dev->eps[i].ep_state &= ~EP_DROP_PENDING;'):
+    assert c.count(marker) == 1, marker
+for marker in (b'port->connected = !!(portsc & PORT_CONNECT);',
+               b'EP_CLEARING_TT | EP_DROP_PENDING))',
+               b'if (rhub_port->link_inactive || !rhub_port->connected) {',
+               b'xhci_cancel_ring_tds(xhci, ep, ring, -ESHUTDOWN);',
+               b'if (ep->ep_state & EP_DROP_PENDING && ep->ep_index != 0) {',
+               b'if (ep->vdev->rhub_port->link_inactive || !ep->vdev->rhub_port->connected)'):
+    assert r.count(marker) == 1, marker
+for name,digest in (
+    ('856-02-v7.3-xhci-prevent-endpoint-recovery-after-roothub-disconnect.patch','04d61f63f7c4b36a89087ebb646e5bb947de1a38'),
+    ('856-03-v7.3-xhci-avoid-xhc-endpoint-changes-after-disconnect-or-link-error.patch','b5256b8ecf13689608b0d116b04ed43043627930'),
+):
+    p = base/name
+    assert blob(p.read_bytes()) == digest, name
+    p.unlink()
+    print(name, 'already incorporated/superseded in .70')
+
+# Adjust only the unchanged context of the original patch: variable name
+# use_cache was renamed use_rox_cache by .70.
+p = Path('target/linux/generic/hack-6.18/301-01-mm-permit-to-declare-custom-execmem-alloc-free-funct.patch')
+b = p.read_bytes()
+assert blob(b) == 'ae0d490b6ee88a15ae603ce8a56eee4fc5ccf4ae'
+s = data['mm/execmem.c']
+before = b'\tbool use_cache = range->flags & EXECMEM_ROX_CACHE;\n'
+after = b'\tbool use_rox_cache = range->flags & EXECMEM_ROX_CACHE;\n'
+assert s.count(before) == 0 and s.count(after) == 1 and b.count(b' '+before) == 1
+b = b.replace(b' '+before,b' '+after)
+assert blob(b) == 'ed36f60c602d7b11767f4eb1cc1e6eea40e9540a'
+p.write_bytes(b)
+print('301-01 execmem context rebased without changing functionality')
 PY
 
 # Prepare BOTH genuine OpenWrt patch chains before the expensive world build.
-# This is not a substitute for compile and same-build artifact/ABI/boot audit.
-make -j1 toolchain/kernel-headers/prepare V=s
-make -j1 target/linux/prepare V=s
+# Zero fuzz required only for kernel preparation calls.
+make -j1 toolchain/kernel-headers/prepare V=s PATCH='patch --fuzz=0'
+make -j1 target/linux/prepare V=s PATCH='patch --fuzz=0'
 python3 - <<'PY'
 from pathlib import Path
 import re
@@ -151,5 +228,24 @@ for p in paths:
     assert rx[0].count('dma_addr = DMA_MAPPING_ERROR;')==1
     assert re.search(r'while \(done < budget\) \{[\s\S]*?dma_addr = DMA_MAPPING_ERROR;[\s\S]*?ring = mtk_get_rx_ring\(eth\);',rx[0])
     assert 'FIELD_GET(RX_DMA_ADDR64_MASK' in rx[1]
-    print('Complete patch-chain preflight passed:',p)
+    phy=(p/'drivers/net/phy/phy_device.c').read_text().split('static void phy_detach_internal(',1)[1].split('EXPORT_SYMBOL(phy_detach);',1)[0]
+    assert 'rcu_dereference_protected(dev->hwprov,' in phy
+    assert 'lockdep_rtnl_is_held() ||' in phy and 'dev->reg_state != NETREG_REGISTERED' in phy
+    assert 'hwprov = rtnl_dereference(dev->hwprov);' not in phy
+    assert 'phy_detach_internal(phydev, true);' in phy
+    assert 'phy_detach_internal(phydev, false);' in (p/'drivers/net/phy/phy_device.c').read_text()
+    h=(p/'drivers/usb/host/xhci.h').read_text()
+    c=(p/'drivers/usb/host/xhci.c').read_text()
+    r=(p/'drivers/usb/host/xhci-ring.c').read_text()
+    assert 'connected:1;' in h and 'EP_DROP_PENDING' in h
+    assert 'virt_dev->eps[i].ep_state &= ~EP_DROP_PENDING;' in c
+    assert 'xhci_cancel_ring_tds(xhci, ep, ring, -ESHUTDOWN);' in r
+    assert 'port->connected = !!(portsc & PORT_CONNECT);' in r
+    assert 'if (ep->ep_state & EP_DROP_PENDING && ep->ep_index != 0)' in r
+    mm=(p/'mm/execmem.c').read_text()
+    assert 'void *__weak arch_execmem_alloc(enum execmem_type type, size_t size)' in mm
+    assert 'bool use_rox_cache = range->flags & EXECMEM_ROX_CACHE;' in mm
+    assert 'return arch_execmem_alloc(type, size);' in mm
+    assert 'arch_execmem_free(ptr);' in mm
+    print('Complete zero-fuzz patch-chain preflight passed:',p)
 PY
