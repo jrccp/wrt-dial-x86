@@ -14,6 +14,16 @@ pin() {
 }
 pin sources/daede https://github.com/kenzok8/openwrt-daede.git 75fa363da809c3b6b74a02f8a2d1abca2d4758c3
 pin sources/honk https://github.com/daeuniverse/openwrt-packages.git 2feceaca37f9f54754a95a574a86220f508854ac
+pin sources/argon https://github.com/jerrykuku/luci-theme-argon.git ffddd4c3c27c55031881c7e7906f649206c4ee04
+pin sources/vantage https://github.com/anothaDev/luci-theme-vantage.git 94995f023d6551c921c34f977f588779fd4d7dde
+pin sources/multidial https://github.com/jrccp/wrt-re-ss-01.git 94e565c18c76c97f1fb49e74c84be8ba1eb7b150
+(
+  cd sources/multidial/packages/luci-app-jrccp-multidial
+  sh -n root/usr/libexec/rpcd/jrccp.multidial
+  node --check htdocs/luci-static/resources/view/jrccp-multidial/index.js
+  node tests/test_view.js
+  python3 tests/test_mock.py
+)
 mkdir -p sources/assets
 asset() {
   curl -fsSL --retry 3 "$1" -o "sources/assets/$2"
@@ -43,13 +53,14 @@ while read -r kind name url; do
   test "$(git -C "feeds/$name" rev-parse HEAD)" = "${url##*^}"
 done < feeds.conf
 ./scripts/feeds install -a
-for p in dae daed luci-app-dae luci-app-daed luci-app-daede honk luci-app-honk luci-lib-daeuniverse adguardhome; do
+for p in dae daed luci-app-dae luci-app-daed luci-app-daede honk luci-app-honk luci-lib-daeuniverse adguardhome luci-theme-argon luci-app-argon-config luci-theme-vantage luci-app-vantage; do
   for link in package/feeds/*/"$p"; do
     if [ -e "$link" ] || [ -L "$link" ]; then test -L "$link"; rm -- "$link"; fi
   done
 done
 cd "$root"
 python3 scripts/stage-packages.py
+python3 scripts/stage-ui-multiwan.py
 cd upstream
 make defconfig
 python3 - <<'PY'
@@ -63,6 +74,8 @@ for line in Path('../x86.config').read_text().splitlines():
             'CONFIG_KERNEL_DEBUG_INFO_BTF=', 'CONFIG_SIGNED_PACKAGES=', 'CONFIG_SIGN_EACH_PACKAGE=')):
         assert line in c, f'defconfig did not preserve {line}'
 assert 'CONFIG_PACKAGE_daed=y' not in c and 'CONFIG_PACKAGE_daed=m' not in c
+for pkg in ('xtables-legacy','iptables-zz-legacy','ip6tables-zz-legacy','luci-app-argon-config','luci-app-vantage-updater'):
+    assert f'CONFIG_PACKAGE_{pkg}=y' not in c and f'CONFIG_PACKAGE_{pkg}=m' not in c, pkg
 c=Path('tmp/.packageinfo').read_text()
 for pkg,version in [('dae','2.1.3-r1'),('honk','0.1.0_beta7-r1'),('adguardhome','1.0.2-r1'),('luci-app-daede','1.18.0-r1'),('jrccp-ax211-firmware','2026.12.14-r1')]:
     assert len(re.findall(r'^Package: '+re.escape(pkg)+r'$',c,re.M))==1,pkg

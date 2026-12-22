@@ -17,8 +17,9 @@ jobs:
           set -Eeuo pipefail
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential clang llvm lld flex g++-multilib gcc-multilib bison gawk gettext git libncurses-dev libssl-dev libelf-dev libyaml-dev python3 python3-pexpect zlib1g-dev rsync swig unzip file wget curl libtool autoconf automake autopoint texinfo xxd zstd libzstd-dev libdeflate-dev pkgconf dwarves qemu-system-x86 qemu-utils gptfdisk dosfstools mtools libfuse3-dev liblzma-dev
+          sudo apt-get install -y --no-install-recommends build-essential clang llvm lld flex g++-multilib gcc-multilib bison gawk gettext git libncurses-dev libssl-dev libelf-dev libyaml-dev python3 python3-pexpect zlib1g-dev rsync swig unzip file wget curl libtool autoconf automake autopoint texinfo xxd zstd libzstd-dev libdeflate-dev pkgconf dwarves qemu-system-x86 qemu-utils gdisk nodejs dosfstools mtools libfuse3-dev liblzma-dev
           df -h /
+          command -v sgdisk node qemu-system-x86_64
       - name: Fetch pinned inputs and validate exact build configuration
         run: bash scripts/prepare.sh
       - name: Compile full package set, kernel, and sysupgrade disk
@@ -43,10 +44,12 @@ jobs:
           test -x "$apk"
           test -d "$root/etc/apk/keys"
           "$apk" --root "$root" --arch x86_64 --no-network --repositories-file /dev/null list --quiet --manifest | LC_ALL=C sort > ../audit/IMAGE-PACKAGES.txt
-          for pkg in luci ppp-mod-pppoe dae luci-app-daede honk luci-app-honk adguardhome docker dockerd docker-compose luci-app-dockerman iwlwifi-firmware-ax210 jrccp-ax211-firmware kmod-iwlwifi; do
+          for pkg in luci ppp-mod-pppoe dae luci-app-daede honk luci-app-honk adguardhome docker dockerd docker-compose luci-app-dockerman iwlwifi-firmware-ax210 jrccp-ax211-firmware kmod-iwlwifi luci-theme-bootstrap luci-theme-argon luci-i18n-argon-config-zh-cn luci-theme-vantage luci-i18n-vantage-theme-zh-cn luci-app-vantage luci-i18n-vantage-zh-cn mwan3 luci-app-mwan3 luci-i18n-mwan3-zh-cn iptables-nft ip6tables-nft xtables-nft luci-app-jrccp-multidial kmod-macvlan kmod-veth; do
             awk -v p="$pkg" '$1==p{f=1}END{exit !f}' ../audit/IMAGE-PACKAGES.txt
           done
-          if grep -q '^daed ' ../audit/IMAGE-PACKAGES.txt; then exit 1; fi
+          if grep -Eq '^(daed|xtables-legacy|iptables-zz-legacy|ip6tables-zz-legacy|luci-app-argon-config|luci-app-vantage-updater) ' ../audit/IMAGE-PACKAGES.txt; then exit 1; fi
+          grep -E '^(luci-(base|theme|app-vantage)|mwan3|luci-app-jrccp-multidial) ' ../audit/IMAGE-PACKAGES.txt | tee ../audit/LUCI-MULTIWAN-VERSIONS.txt
+          git -C feeds/luci rev-parse HEAD | tee ../audit/LUCI-SOURCE.txt
           abi="$(awk '$1=="kernel"{print $2}' ../audit/IMAGE-PACKAGES.txt)"
           test -n "$abi"
           printf '%s\n' "$abi" > ../audit/KERNEL-ABI.txt
@@ -85,6 +88,7 @@ jobs:
             audit/qemu.log
             ax211-inputs.sha256
             download.log
+            compile.log
             retry.log
           if-no-files-found: ignore
           retention-days: 7

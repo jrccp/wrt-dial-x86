@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Audit the exact packaged disk and boot it on isolated BIOS QEMU."""
-import hashlib, pathlib, struct, subprocess, sys, uuid, zlib
+import base64, hashlib, pathlib, struct, subprocess, sys, uuid, zlib
 import pexpect
 img=pathlib.Path(sys.argv[1])
 out=pathlib.Path(sys.argv[2]);out.mkdir(exist_ok=True)
@@ -58,6 +58,25 @@ with (out/'qemu.log').open('w',encoding='utf8') as log:
             'test "$(uci -q get daede.config.active_backend)" = dae',
             'test -s /sys/class/block/sda/sda128/size',
         ]
+        lines += [
+            'grep -Fx " build by jrccp" /etc/banner',
+            'test "$(uci -q get luci.main.mediaurlbase)" = /luci-static/argon',
+            'test "$(uci -q get luci.themes.Argon)" = /luci-static/argon',
+            'test "$(uci -q get luci.themes.Vantage)" = /luci-static/vantage',
+            'test "$(uci -q get luci.themes.Bootstrap)" = /luci-static/bootstrap',
+            'test -s /usr/share/rpcd/ucode/luci.vantage',
+            'test -s /www/luci-static/resources/view/jrccp-multidial/index.js',
+            'test -x /usr/libexec/rpcd/jrccp.multidial',
+            'test -x /etc/init.d/mwan3 && ! /etc/init.d/mwan3 enabled',
+            '! pidof mwan3track mwan3rtmon >/dev/null',
+            'test "$(uci -q get mwan3.wan.enabled)" = 0',
+            'test "$(uci -q get mwan3.wan_wifi.enabled)" = 0',
+            'iptables -V | grep -F nf_tables && ip6tables -V | grep -F nf_tables',
+            'ubus -t 5 list | grep -Fx luci.vantage',
+            'ubus -t 5 list | grep -Fx jrccp.multidial',
+            'find /usr -name "base.zh*.lmo" | grep -q .',
+            '! uci -q show network | grep -F jrccp_md',
+        ]
         for src,dst in [('dae/dae','usr/bin/dae'),('honk/honk-core','usr/bin/honk-core'),('adguardhome/AdGuardHome','usr/bin/AdGuardHome'),
                         *[(f'jrccp-ax211-firmware/{n}',f'lib/firmware/{n}') for n in ('iwlwifi-so-a0-gf-a0-89.ucode','iwlwifi-so-a0-gf-a0.pnvm')]]:
             with (root/src).open('rb') as file:
@@ -68,6 +87,17 @@ with (out/'qemu.log').open('w',encoding='utf8') as log:
             vm.sendline(f'{cmd}; rc=$?; printf "\\n__CHECK_%02d_RC_%d__\\n" {i} "$rc"')
             vm.expect(rf'\r?\n__CHECK_{i:02d}_RC_(\d+)__\r?\n')
             assert vm.match.group(1)=='0',(i,cmd)
+
+        # Run integration probes inside the isolated exact-image VM, never on a real router.
+        fixture=base64.b64encode(pathlib.Path('scripts/guest-test.sh').read_bytes()).decode('ascii')
+        def check(label, cmd, timeout=90):
+            vm.sendline(f'{cmd}; rc=$?; printf "\\n__X86_CASE_{label}_RC_%s__\\n" "$rc"')
+            vm.expect(rf'\r?\n__X86_CASE_{label}_RC_(\d+)__\r?\n',timeout=timeout)
+            assert vm.match.group(1)=='0',label
+        check('RESET','rm -f /tmp/jrccp-x86-ci.b64')
+        for index in range(0,len(fixture),192):
+            check(f'COPY{index}',f"echo '{fixture[index:index+192]}' >> /tmp/jrccp-x86-ci.b64")
+        check('GUEST','base64 -d /tmp/jrccp-x86-ci.b64 > /tmp/jrccp-x86-ci.sh && sh /tmp/jrccp-x86-ci.sh',180)
         print('BIOS GPT image boot, BTF, supplied payload hashes and safe defaults PASS')
     finally:
         vm.terminate(force=True)
