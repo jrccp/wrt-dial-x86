@@ -4,6 +4,13 @@ import base64, hashlib, pathlib, struct, subprocess, sys, uuid, zlib
 import pexpect
 img=pathlib.Path(sys.argv[1])
 out=pathlib.Path(sys.argv[2]);out.mkdir(exist_ok=True)
+# x86/64 provides VirtIO in the kernel itself. Require built-ins in the compiled kernel.
+configs=list(pathlib.Path('upstream/build_dir').glob('target-*/linux-x86_64/linux-6.18.70/.config'))
+assert len(configs)==1,configs
+kernel_config=set(configs[0].read_text().splitlines())
+for driver in ('VIRTIO_PCI','VIRTIO_NET','VIRTIO_BLK','SCSI_VIRTIO'):
+    assert f'CONFIG_{driver}=y' in kernel_config, f'Kernel missing built-in {driver}'
+print('Verified built-in VirtIO PCI, network, block and SCSI in',configs[0])
 raw=out/'audit.raw'
 d=zlib.decompressobj(16+zlib.MAX_WBITS)
 with img.open('rb') as src, raw.open('wb') as dst:

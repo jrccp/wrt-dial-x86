@@ -57,6 +57,9 @@ cp feeds.lock upstream/feeds.conf
 cp x86.config upstream/.config
 cd upstream
 grep -Fx 'KERNEL_PATCHVER:=6.18' target/linux/x86/Makefile
+for driver in VIRTIO_PCI VIRTIO_NET VIRTIO_BLK SCSI_VIRTIO; do
+  grep -Fx "CONFIG_${driver}=y" target/linux/x86/64/config-6.18
+done
 grep -Fx 'LINUX_VERSION-6.18 = .67' target/linux/generic/kernel-6.18
 cat >target/linux/generic/kernel-6.18 <<'EOF'
 LINUX_VERSION-6.18 = .70
