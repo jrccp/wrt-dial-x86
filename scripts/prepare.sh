@@ -111,3 +111,45 @@ PY
 mkdir -p dl
 curl -fsSL --retry 3 https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.70.tar.xz -o dl/linux-6.18.70.tar.xz
 printf '%s\n' '92226180b2aebb92a50e71842f84d94d032ac5bbca38adbb9fd975ddeba4c31c  dl/linux-6.18.70.tar.xz' | sha256sum -c
+
+# Do not replay a backport already present in the exact verified stable tarball.
+# Require the pinned patch blob and every old/new hunk context before omitting it.
+python3 - <<'PY'
+from pathlib import Path
+import hashlib, re, tarfile
+p=Path('target/linux/generic/backport-6.18/736-v7.4-net-ethernet-mtk_eth_soc-reset-dma_addr-for-every-RX.patch')
+b=p.read_bytes()
+assert hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()=='3b786403aaf3ecd7a245eb4703ce93208d57d6e9'
+with tarfile.open('dl/linux-6.18.70.tar.xz','r:xz') as archive:
+    s=archive.extractfile('linux-6.18.70/drivers/net/ethernet/mediatek/mtk_eth_soc.c').read()
+assert hashlib.sha1(b'blob '+str(len(s)).encode()+b'\0'+s).hexdigest()=='e6180bf39411ef68c109412e3dfc6e7c57dcfdb7'
+hunks=re.split(rb'^@@[^\n]*@@[^\n]*\n', b, flags=re.M)[1:]
+assert len(hunks)==2
+for i,h in enumerate(hunks,1):
+    lines=[x for x in h.splitlines(keepends=True) if x[:1] in (b' ',b'-',b'+')]
+    before=b''.join(x[1:] for x in lines if x[:1]!=b'+')
+    after=b''.join(x[1:] for x in lines if x[:1]!=b'-')
+    assert before and after and s.count(before)==0 and s.count(after)==1, (i,s.count(before),s.count(after))
+    print(f'736 hunk {i} is already applied exactly once in pinned kernel')
+p.unlink()
+PY
+
+# Prepare BOTH genuine OpenWrt patch chains before the expensive world build.
+# This is not a substitute for compile and same-build artifact/ABI/boot audit.
+make -j1 toolchain/kernel-headers/prepare V=s
+make -j1 target/linux/prepare V=s
+python3 - <<'PY'
+from pathlib import Path
+import re
+paths=list(Path('build_dir').glob('toolchain-*/linux-6.18.70'))+list(Path('build_dir').glob('target-*/linux-x86_64/linux-6.18.70'))
+assert len(paths)==2,paths
+for p in paths:
+    assert not list(p.rglob('*.rej')), p
+    s=(p/'drivers/net/ethernet/mediatek/mtk_eth_soc.c').read_text()
+    rx=s.split('static int mtk_poll_rx(',1)[1].split('release_desc:',1)
+    assert 'dma_addr_t dma_addr;' in rx[0]
+    assert rx[0].count('dma_addr = DMA_MAPPING_ERROR;')==1
+    assert re.search(r'while \(done < budget\) \{[\s\S]*?dma_addr = DMA_MAPPING_ERROR;[\s\S]*?ring = mtk_get_rx_ring\(eth\);',rx[0])
+    assert 'FIELD_GET(RX_DMA_ADDR64_MASK' in rx[1]
+    print('Complete patch-chain preflight passed:',p)
+PY
