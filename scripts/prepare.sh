@@ -67,7 +67,10 @@ while read -r kind name url; do
   test "$kind" = src-git
   test "$(git -C "feeds/$name" rev-parse HEAD)" = "${url##*^}"
 done < feeds.conf
-./scripts/feeds install -a
+# Keep video pinned for dependencies, but do not register its unrelated recursive Qt5 menu.
+for feed in packages luci routing telephony; do
+  ./scripts/feeds install -a -p "$feed"
+done
 for p in dae daed luci-app-dae luci-app-daed luci-app-daede honk luci-app-honk luci-lib-daeuniverse adguardhome luci-theme-argon luci-app-argon-config luci-theme-vantage luci-app-vantage; do
   for link in package/feeds/*/"$p"; do
     if [ -e "$link" ] || [ -L "$link" ]; then test -L "$link"; rm -- "$link"; fi
@@ -83,12 +86,15 @@ python3 - <<'PY'
 from pathlib import Path
 import re
 c=Path('.config').read_text().splitlines()
+missing=[]
 for line in Path('../x86.config').read_text().splitlines():
     if line.startswith('CONFIG_PACKAGE_') or any(line.startswith(k) for k in (
-            'CONFIG_TARGET_x86_64_DEVICE_generic=', 'CONFIG_TARGET_KERNEL_PARTSIZE=', 'CONFIG_TARGET_ROOTFS_PARTSIZE=',
+            'CONFIG_LUCI_LANG_zh_Hans=', 'CONFIG_TARGET_x86_64_DEVICE_generic=', 'CONFIG_TARGET_KERNEL_PARTSIZE=', 'CONFIG_TARGET_ROOTFS_PARTSIZE=',
             'CONFIG_GRUB_EFI_IMAGES=', 'CONFIG_GRUB_IMAGES=', 'CONFIG_TARGET_ROOTFS_SQUASHFS=',
             'CONFIG_KERNEL_DEBUG_INFO_BTF=', 'CONFIG_SIGNED_PACKAGES=', 'CONFIG_SIGN_EACH_PACKAGE=')):
-        assert line in c, f'defconfig did not preserve {line}'
+        if line not in c:
+            missing.append(line)
+assert not missing, 'defconfig did not preserve: ' + ', '.join(missing)
 assert 'CONFIG_PACKAGE_daed=y' not in c and 'CONFIG_PACKAGE_daed=m' not in c
 for pkg in ('xtables-legacy','iptables-zz-legacy','ip6tables-zz-legacy','luci-app-argon-config','luci-app-vantage-updater'):
     assert f'CONFIG_PACKAGE_{pkg}=y' not in c and f'CONFIG_PACKAGE_{pkg}=m' not in c, pkg
