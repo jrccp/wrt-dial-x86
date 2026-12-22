@@ -33,6 +33,11 @@ asset() {
 asset https://github.com/daeuniverse/dae/releases/download/v2.1.3/dae-linux-x86_64.tar.xz dae.tar.xz 739e22572ca9ea14c1090c88ad2c54054efcc23d6b341ebbb576b04072382f5c
 asset https://github.com/daeuniverse/honk/releases/download/v0.1.0-beta.7/honk-core-v0.1.0-beta.7-x86_64-unknown-linux-musl-stock-full.tar.gz honk.tar.gz 83d5267e3c95431405d1fb4c74c7586627419e6a98649b3d49aa1abde28eb653
 asset https://github.com/AdguardTeam/AdGuardHome/releases/download/v1.0.2/AdGuardHome_linux_amd64.tar.gz agh.tar.gz 65272303eebdbf85f12a752e3c6e779c2761aa77f98ee03f9ff20134314fec2c
+# Binary archives need not ship notices or examples. Pin files from the matching release commits.
+asset https://raw.githubusercontent.com/daeuniverse/dae/0d85246c7aec30ca02bf82fcae213587f162de5c/LICENSE dae.LICENSE 4df3c306dddaaf4baffdff5ca820cc679ac8cd6dc263c6a74517783e42fa7a3b
+asset https://raw.githubusercontent.com/daeuniverse/dae/0d85246c7aec30ca02bf82fcae213587f162de5c/example.dae dae.example f60c2d1628a0e65ef2259ee32e3d68a2670a8d4297aea71d382950685d0803cd
+asset https://raw.githubusercontent.com/daeuniverse/honk/f7415d0ac505e330cf22bda562719d396e6b9a26/LICENSE honk.LICENSE 3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986
+asset https://raw.githubusercontent.com/AdguardTeam/AdGuardHome/f22b1d1a1418189d6d2b07742f25df6fc3c4b32b/LICENSE.txt agh.LICENSE 3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986
 fwbase='https://kernel.googlesource.com/pub/scm/linux/kernel/git/firmware/linux-firmware/+/7fce6f02416348da6dd874c627550bfea12fb8ad'
 firmware_file() {
   printf 'Fetching exact Intel firmware commit path %s\n' "$1"

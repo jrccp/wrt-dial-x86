@@ -14,10 +14,9 @@ def edit(p, old, new):
     s=p.read_text()
     assert s.count(old)==1,(p,old)
     p.write_text(s.replace(old,new,1))
-def member(archive, names, dest, mode=0o644, optional=False):
+def member(archive, names, dest, mode=0o644):
     with tarfile.open(archive,'r:*') as tar:
         entries=[e for e in tar.getmembers() if e.isfile() and Path(e.name).name in names]
-        if not entries and optional:return
         assert len(entries)==1, (archive, names, [e.name for e in entries])
         with tar.extractfile(entries[0]) as src, dest.open('wb') as out:
             shutil.copyfileobj(src,out)
@@ -68,11 +67,8 @@ dae=package('dae','2.1.3','DAE official stable x86_64','AGPL-3.0-only',bpf,[
     ('example.dae','etc/dae/example.dae','DATA')])
 clone_dir(daede/'dae/files',dae/'files')
 member(assets/'dae.tar.xz',{'dae','dae-linux-x86_64'},dae/'dae',0o755)
-member(assets/'dae.tar.xz',{'LICENSE','LICENSE.txt'},dae/'LICENSE')
-member(assets/'dae.tar.xz',{'example.dae','config.dae'},dae/'example.dae',optional=True)
-if not (dae/'example.dae').exists():
-    # This is an example only; it is never copied over /etc/dae/config.dae.
-    (dae/'example.dae').write_text('global { log_level: info }\nrouting { fallback: direct }\n')
+shutil.copyfile(assets/'dae.LICENSE',dae/'LICENSE')
+shutil.copyfile(assets/'dae.example',dae/'example.dae')
 h=package('honk','0.1.0_beta7','Honk official musl stock-full x86_64','GPL-3.0-only',
     bpf+' +kmod-nft-core +kmod-nft-queue +kmod-nfnetlink-queue +kmod-nf-conntrack',[
     ('honk-core','usr/bin/honk-core','BIN'),('LICENSE','usr/share/licenses/honk/LICENSE','DATA'),
@@ -80,7 +76,7 @@ h=package('honk','0.1.0_beta7','Honk official musl stock-full x86_64','GPL-3.0-o
     ('files/config.dae','etc/honk/config.dae','CONF'),('keep','lib/upgrade/keep.d/honk','DATA')])
 clone_dir(honk/'honk/files',h/'files')
 member(assets/'honk.tar.gz',{'honk-core'},h/'honk-core',0o755)
-member(assets/'honk.tar.gz',{'LICENSE','LICENSE.txt'},h/'LICENSE')
+shutil.copyfile(assets/'honk.LICENSE',h/'LICENSE')
 (h/'keep').write_text('/etc/honk/data/\n')
 edit(h/'files/honk.config',"config honk 'config'\n","config honk 'config'\n\toption enabled '0'\n")
 agh=package('adguardhome','1.0.2','Official AdGuard Home x86_64','GPL-3.0-only','@TARGET_x86_64 +ca-bundle',[
@@ -91,7 +87,7 @@ agh=package('adguardhome','1.0.2','Official AdGuard Home x86_64','GPL-3.0-only',
 ], '  USERID:=adguardhome=853:adguardhome=853')
 clone_dir(root/'feeds/packages/net/adguardhome/files',agh/'files')
 member(assets/'agh.tar.gz',{'AdGuardHome'},agh/'AdGuardHome',0o755)
-member(assets/'agh.tar.gz',{'LICENSE.txt'},agh/'LICENSE.txt')
+shutil.copyfile(assets/'agh.LICENSE',agh/'LICENSE.txt')
 fwfiles=['iwlwifi-so-a0-gf-a0-89.ucode','iwlwifi-so-a0-gf-a0.pnvm','LICENCE.iwlwifi_firmware']
 f=package('jrccp-ax211-firmware','2026.12.14','Intel AX211 SO 89 and matched PNVM','Intel-redistributable','@TARGET_x86_64',[
     (p,'lib/firmware/'+p,'DATA') for p in fwfiles[:2]]+[(fwfiles[2],'usr/share/licenses/jrccp-ax211-firmware/'+fwfiles[2],'DATA')])
