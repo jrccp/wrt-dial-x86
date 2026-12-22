@@ -8,7 +8,7 @@ probe_theme() {
     rm -f /tmp/luci-indexcache*
     /etc/init.d/uhttpd reload
     for i in 1 2 3 4 5; do
-        wget -T 3 -qO /tmp/jrccp-luci.html http://127.0.0.1/cgi-bin/luci/ &&
+        curl -sS --max-time 3 -L -o /tmp/jrccp-luci.html http://127.0.0.1/cgi-bin/luci/ &&
         grep -Fq 'build by jrccp' /tmp/jrccp-luci.html &&
         grep -Fq "/luci-static/$theme" /tmp/jrccp-luci.html &&
         grep -qi 'luci_password' /tmp/jrccp-luci.html && break

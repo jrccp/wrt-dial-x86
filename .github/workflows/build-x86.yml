@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
     paths: ['.github/workflows/build-x86.yml', 'scripts/**', 'x86.config', 'feeds.lock']
+concurrency:
+  group: x86-build-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -44,7 +47,7 @@ jobs:
           test -x "$apk"
           test -d "$root/etc/apk/keys"
           "$apk" --root "$root" --arch x86_64 --no-network --repositories-file /dev/null list --quiet --manifest | LC_ALL=C sort > ../audit/IMAGE-PACKAGES.txt
-          for pkg in luci ppp-mod-pppoe dae luci-app-daede honk luci-app-honk adguardhome docker dockerd docker-compose luci-app-dockerman iwlwifi-firmware-ax210 jrccp-ax211-firmware kmod-iwlwifi luci-theme-bootstrap luci-theme-argon luci-i18n-argon-config-zh-cn luci-theme-vantage luci-i18n-vantage-theme-zh-cn luci-app-vantage luci-i18n-vantage-zh-cn mwan3 luci-app-mwan3 luci-i18n-mwan3-zh-cn iptables-nft ip6tables-nft xtables-nft luci-app-jrccp-multidial kmod-macvlan kmod-veth; do
+          for pkg in luci ppp-mod-pppoe dae luci-app-daede honk luci-app-honk adguardhome docker dockerd docker-compose luci-app-dockerman curl iwlwifi-firmware-ax210 jrccp-ax211-firmware kmod-iwlwifi luci-theme-bootstrap luci-theme-argon luci-i18n-argon-config-zh-cn luci-theme-vantage luci-i18n-vantage-theme-zh-cn luci-app-vantage luci-i18n-vantage-zh-cn mwan3 luci-app-mwan3 luci-i18n-mwan3-zh-cn iptables-nft ip6tables-nft xtables-nft luci-app-jrccp-multidial kmod-macvlan kmod-veth; do
             awk -v p="$pkg" '$1==p{f=1}END{exit !f}' ../audit/IMAGE-PACKAGES.txt
           done
           if grep -Eq '^(daed|xtables-legacy|iptables-zz-legacy|ip6tables-zz-legacy|luci-app-argon-config|luci-app-vantage-updater) ' ../audit/IMAGE-PACKAGES.txt; then exit 1; fi

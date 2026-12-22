@@ -24,6 +24,7 @@ pin sources/multidial https://github.com/jrccp/wrt-re-ss-01.git 94e565c18c76c97f
   node tests/test_view.js
   python3 tests/test_mock.py
 )
+pin sources/geosite-notices https://github.com/Loyalsoldier/v2ray-rules-dat.git 186f503ea5b368a227e8d153bde51b20d39f8112
 mkdir -p sources/assets
 asset() {
   curl -fsSL --retry 3 "$1" -o "sources/assets/$2"
@@ -33,10 +34,19 @@ asset https://github.com/daeuniverse/dae/releases/download/v2.1.3/dae-linux-x86_
 asset https://github.com/daeuniverse/honk/releases/download/v0.1.0-beta.7/honk-core-v0.1.0-beta.7-x86_64-unknown-linux-musl-stock-full.tar.gz honk.tar.gz 83d5267e3c95431405d1fb4c74c7586627419e6a98649b3d49aa1abde28eb653
 asset https://github.com/AdguardTeam/AdGuardHome/releases/download/v1.0.2/AdGuardHome_linux_amd64.tar.gz agh.tar.gz 65272303eebdbf85f12a752e3c6e779c2761aa77f98ee03f9ff20134314fec2c
 fwbase='https://kernel.googlesource.com/pub/scm/linux/kernel/git/firmware/linux-firmware/+/7fce6f02416348da6dd874c627550bfea12fb8ad'
-for p in intel/iwlwifi/iwlwifi-so-a0-gf-a0-89.ucode intel/iwlwifi/iwlwifi-so-a0-gf-a0.pnvm LICENCE.iwlwifi_firmware; do
-  curl --globoff -fsSL --retry 3 "$fwbase/$p?format=TEXT" | base64 -d > "sources/assets/${p##*/}"
-  test -s "sources/assets/${p##*/}"
-done
+firmware_file() {
+  printf 'Fetching exact Intel firmware commit path %s\n' "$1"
+  local dst="sources/assets/$2"
+  curl --globoff -fsSL --retry 3 "$fwbase/$1?format=TEXT" | base64 -d > "$dst"
+  test -s "$dst"
+}
+firmware_file intel/iwlwifi/iwlwifi-so-a0-gf-a0-89.ucode iwlwifi-so-a0-gf-a0-89.ucode
+firmware_file intel/iwlwifi/iwlwifi-so-a0-gf-a0.pnvm iwlwifi-so-a0-gf-a0.pnvm
+# Upstream b1b9128 moved/renamed the bundled license before the selected firmware commit.
+firmware_file LICENSES/LICENCE.iwlwifi-firmware LICENCE.iwlwifi_firmware
+test "$(wc -c < sources/assets/iwlwifi-so-a0-gf-a0-89.ucode)" -gt 65536
+test "$(wc -c < sources/assets/iwlwifi-so-a0-gf-a0.pnvm)" -gt 1024
+grep -qi 'intel corporation' sources/assets/LICENCE.iwlwifi_firmware
 sha256sum sources/assets/iwlwifi-* > ax211-inputs.sha256
 cp feeds.lock upstream/feeds.conf
 cp x86.config upstream/.config
@@ -61,6 +71,7 @@ done
 cd "$root"
 python3 scripts/stage-packages.py
 python3 scripts/stage-ui-multiwan.py
+python3 scripts/stage-geodata.py
 cd upstream
 make defconfig
 python3 - <<'PY'

@@ -1,0 +1,12 @@
+GeoSite upstream asset and runtime data provenance
+Loyalsoldier contributors – enhanced GeoSite release 202612212203
+Asset https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/202612212203/geosite.dat
+Source and generation https://github.com/Loyalsoldier/v2ray-rules-dat/tree/186f503ea5b368a227e8d153bde51b20d39f8112
+Asset SHA256 a5cb3b92ad037a8dd2c7e92e6e73ee108113df53a31ef40dd1fbe4dacb84c376
+Upstream project license GPL-3.0; upstream workflow and README enumerate included data sources.
+Domain compiler and community data: https://github.com/v2fly/domain-list-community
+Custom domains: https://github.com/Loyalsoldier/domain-list-custom
+GFW domain source generator: https://github.com/cokebar/gfwlist2dnsmasq
+Original GeoIP is kept separate (v2fly/geoip tag 202611080027, CC-BY-SA-4.0),
+https://github.com/v2fly/geoip/tree/202611080027
+Neither database includes live device, account, user or subscription data.
