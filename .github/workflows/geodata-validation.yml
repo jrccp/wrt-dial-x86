@@ -1,0 +1,118 @@
+name: Pinned x86 GeoSite and GeoIP audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/geodata-validation.yml']
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Fixed assets, protobuf tag and family checks, DAE parser validation, and Honk mock
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/geo"/{base,enhanced,bin,logs}
+          cd "$RUNNER_TEMP/geo"
+          get() {
+            curl -fsSL --retry 3 "$1" -o "$2"
+            printf '%s  %s\n' "$3" "$2" | sha256sum -c -
+          }
+          get https://github.com/daeuniverse/dae/releases/download/v2.1.3/dae-linux-x86_64.tar.xz dae.tar.xz 739e22572ca9ea14c1090c88ad2c54054efcc23d6b341ebbb576b04072382f5c
+          get https://github.com/daeuniverse/honk/releases/download/v0.1.0-beta.7/honk-core-v0.1.0-beta.7-x86_64-unknown-linux-musl-stock-full.tar.gz honk.tar.gz 83d5267e3c95431405d1fb4c74c7586627419e6a98649b3d49aa1abde28eb653
+          get https://github.com/v2fly/geoip/releases/download/202611080027/geoip.dat base/geoip.dat eedb24b3b9fcba27e06b92c0428dab90d9496083091ae4cf39e11387fd99d0e2
+          get https://github.com/v2fly/domain-list-community/releases/download/20261108011013/dlc.dat base/geosite.dat dc4192dd1b644a38276ed06136d26e729fa674d25785adb38c87e040e92376b2
+          get https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/202612212203/geosite.dat enhanced/geosite.dat a5cb3b92ad037a8dd2c7e92e6e73ee108113df53a31ef40dd1fbe4dacb84c376
+          cp base/geoip.dat enhanced/geoip.dat
+          python3 - <<'PY'
+          from pathlib import Path
+          from tarfile import open as taropen
+          for archive, names, target in [('dae.tar.xz',{'dae','dae-linux-x86_64'},'bin/dae'),('honk.tar.gz',{'honk-core'},'bin/honk-core')]:
+              with taropen(archive) as tar:
+                  files=[m for m in tar.getmembers() if m.isfile() and Path(m.name).name in names]
+                  assert len(files)==1,files
+                  Path(target).write_bytes(tar.extractfile(files[0]).read())
+                  Path(target).chmod(0o755)
+          def varint(s,i):
+              v=shift=0
+              while shift<70:
+                  x=s[i]; i+=1; v|=(x&127)<<shift
+                  if x<128: return v,i
+                  shift+=7
+              raise ValueError('overlong varint')
+          def fields(s):
+              i=0
+              while i<len(s):
+                  tag,i=varint(s,i)
+                  if tag&7==2:
+                      n,i=varint(s,i)
+                      assert i+n<=len(s)
+                      yield tag>>3,s[i:i+n]
+                      i+=n
+                  elif tag&7==0:
+                      n,i=varint(s,i); yield tag>>3,n
+                  else:
+                      raise ValueError(tag)
+          def tags(path):
+              return {next(v for k,v in fields(entry) if k==1).decode():[v for k,v in fields(entry) if k==2]
+                      for key,entry in fields(path.read_bytes()) if key==1}
+          base=tags(Path('base/geosite.dat'))
+          enhanced=tags(Path('enhanced/geosite.dat'))
+          geoip=tags(Path('base/geoip.dat'))
+          print('Base GeoSite:',{t:len(base.get(t,[])) for t in ['CN','GEOLOCATION-!CN','GFW']})
+          print('Enhanced GeoSite:',{t:len(enhanced.get(t,[])) for t in ['CN','GEOLOCATION-!CN','GFW']})
+          assert base['CN'] and base['GEOLOCATION-!CN'] and 'GFW' not in base
+          assert all(enhanced[t] for t in ['CN','GEOLOCATION-!CN','GFW'])
+          for t in ['CN','PRIVATE']:
+              families={n:sum(1 for cidr in geoip[t] if any(c==1 and len(v)==n for c,v in fields(cidr))) for n in [4,16]}
+              print('GeoIP',t,families)
+              assert all(families.values()),(t,families)
+          PY
+          d="$PWD"
+          ln -s geosite.dat enhanced/custom.dat
+          cat > enhanced/check.dae <<EOF
+          global {
+              data_dir: '$d/enhanced'
+              log_level: info
+              nfqueue_enable: false
+          }
+          routing {
+              domain(geosite:cn) -> direct
+              domain(geosite:geolocation-!cn) -> block
+              domain(geosite:gfw) -> block
+              domain(ext:"custom.dat:gfw") -> block
+              dip(geoip:cn) -> direct
+              dip(geoip:private) -> direct
+              fallback: block
+          }
+          EOF
+          sed '/data_dir:/d; /nfqueue_enable:/d' enhanced/check.dae > enhanced/dae-check.dae
+          cp enhanced/dae-check.dae base/dae-check.dae
+          ln -s geosite.dat base/custom.dat
+          DAE_LOCATION_ASSET="$d/enhanced" "$d/bin/dae" validate -c "$d/enhanced/dae-check.dae" 2>&1 | tee logs/dae-enhanced.log
+          if DAE_LOCATION_ASSET="$d/base" "$d/bin/dae" validate -c "$d/base/dae-check.dae" >logs/dae-base.log 2>&1; then
+            echo 'Unexpected acceptance of GFW with base DLC'; exit 1
+          fi
+          grep -i gfw logs/dae-base.log
+          # Mock engine: no original configuration and no external network namespace routes.
+          sudo ip netns add jrccp-geo
+          trap 'sudo ip netns del jrccp-geo' EXIT
+          sudo ip netns exec jrccp-geo ip link set lo up
+          set +e
+          sudo ip netns exec jrccp-geo timeout --signal=TERM 12s env DAE_LOCATION_ASSET="$d/enhanced" \
+            "$d/bin/honk-core" --config "$d/enhanced/check.dae" --mock-ebpf --disable-timestamp > logs/honk-enhanced.log 2>&1
+          rc=$?
+          set -e
+          cat logs/honk-enhanced.log
+          test "$rc" = 124
+          grep -i 'honk-core is running' logs/honk-enhanced.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: geo-validation-logs
+          path: ${{ runner.temp }}/geo/logs/
+          if-no-files-found: ignore
+          retention-days: 7
