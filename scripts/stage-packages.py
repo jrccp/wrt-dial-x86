@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Stage only verified public package sources; never import local configurations."""
+from pathlib import Path
+import json, re, shutil, subprocess, tarfile
+root=Path('upstream')
+dst=root/'package/jrccp'
+dst.mkdir()
+assets=Path('sources/assets')
+daede=Path('sources/daede')
+honk=Path('sources/honk')
+def clone_dir(s,d):
+    shutil.copytree(s,d)
+def edit(p, old, new):
+    s=p.read_text()
+    assert s.count(old)==1,(p,old)
+    p.write_text(s.replace(old,new,1))
+def member(archive, names, dest, mode=0o644, optional=False):
+    with tarfile.open(archive,'r:*') as tar:
+        entries=[e for e in tar.getmembers() if e.isfile() and Path(e.name).name in names]
+        if not entries and optional:return
+        assert len(entries)==1, (archive, names, [e.name for e in entries])
+        with tar.extractfile(entries[0]) as src, dest.open('wb') as out:
+            shutil.copyfileobj(src,out)
+    assert dest.stat().st_size
+    dest.chmod(mode)
+def package(name, version, title, license, deps, installs, userid=''):
+    p=dst/name
+    p.mkdir(exist_ok=True)
+    (p/'Makefile').write_text('''# SPDX-License-Identifier: GPL-2.0-only
+include $(TOPDIR)/rules.mk
+PKG_NAME:=%s
+PKG_VERSION:=%s
+PKG_RELEASE:=1
+PKG_LICENSE:=%s
+PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_NAME)-$(PKG_VERSION)
+include $(INCLUDE_DIR)/package.mk
+STRIP:=:
+RSTRIP:=:
+define Package/%s
+  SECTION:=net
+  CATEGORY:=Network
+  TITLE:=%s
+  DEPENDS:=%s
+%s
+endef
+define Build/Prepare
+\tmkdir -p $(PKG_BUILD_DIR)
+endef
+define Build/Configure
+endef
+define Build/Compile
+endef
+define Package/%s/conffiles
+%s
+endef
+define Package/%s/install
+%s
+endef
+$(eval $(call BuildPackage,%s))
+''' %(name,version,license,name,title,deps,userid,name,
+       '\n'.join('/'+target for _,target,typ in installs if typ=='CONF'),name,
+       '\n'.join('\t$(INSTALL_DIR) $(1)/'+str(Path(d).parent)+'\n\t$(INSTALL_'+t+') ./'+s+' $(1)/'+d for s,d,t in installs),name))
+    return p
+bpf='@TARGET_x86_64 +ca-bundle +kmod-veth +kmod-sched-core +kmod-sched-bpf +v2ray-geoip +v2ray-geosite +flock +ip-full'
+dae=package('dae','2.1.3','DAE official stable x86_64','AGPL-3.0-only',bpf,[
+    ('dae','usr/bin/dae','BIN'),('LICENSE','usr/share/licenses/dae/LICENSE','DATA'),
+    ('files/dae.init','etc/init.d/dae','BIN'),('files/dae.config','etc/config/dae','CONF'),
+    ('example.dae','etc/dae/example.dae','DATA')])
+clone_dir(daede/'dae/files',dae/'files')
+member(assets/'dae.tar.xz',{'dae','dae-linux-x86_64'},dae/'dae',0o755)
+member(assets/'dae.tar.xz',{'LICENSE','LICENSE.txt'},dae/'LICENSE')
+member(assets/'dae.tar.xz',{'example.dae','config.dae'},dae/'example.dae',optional=True)
+if not (dae/'example.dae').exists():
+    # This is an example only; it is never copied over /etc/dae/config.dae.
+    (dae/'example.dae').write_text('global { log_level: info }\nrouting { fallback: direct }\n')
+h=package('honk','0.1.0_beta7','Honk official musl stock-full x86_64','GPL-3.0-only',
+    bpf+' +kmod-nft-core +kmod-nft-queue +kmod-nfnetlink-queue +kmod-nf-conntrack',[
+    ('honk-core','usr/bin/honk-core','BIN'),('LICENSE','usr/share/licenses/honk/LICENSE','DATA'),
+    ('files/honk.init','etc/init.d/honk','BIN'),('files/honk.config','etc/config/honk','CONF'),
+    ('files/config.dae','etc/honk/config.dae','CONF'),('keep','lib/upgrade/keep.d/honk','DATA')])
+clone_dir(honk/'honk/files',h/'files')
+member(assets/'honk.tar.gz',{'honk-core'},h/'honk-core',0o755)
+member(assets/'honk.tar.gz',{'LICENSE','LICENSE.txt'},h/'LICENSE')
+(h/'keep').write_text('/etc/honk/data/\n')
+edit(h/'files/honk.config',"config honk 'config'\n","config honk 'config'\n\toption enabled '0'\n")
+agh=package('adguardhome','1.0.2','Official AdGuard Home x86_64','GPL-3.0-only','@TARGET_x86_64 +ca-bundle',[
+    ('AdGuardHome','usr/bin/AdGuardHome','BIN'),('LICENSE.txt','usr/share/licenses/adguardhome/LICENSE.txt','DATA'),
+    ('files/adguardhome.init','etc/init.d/adguardhome','BIN'),('files/adguardhome.conf','etc/config/adguardhome','CONF'),
+    ('files/adguardhome.sysctl','etc/sysctl.d/50-adguardhome.conf','DATA'),
+    ('files/adguardhome.json','etc/capabilities/adguardhome.json','DATA'),('files/adguardhome.defaults','etc/uci-defaults/adguardhome','BIN')
+], '  USERID:=adguardhome=853:adguardhome=853')
+clone_dir(root/'feeds/packages/net/adguardhome/files',agh/'files')
+member(assets/'agh.tar.gz',{'AdGuardHome'},agh/'AdGuardHome',0o755)
+member(assets/'agh.tar.gz',{'LICENSE.txt'},agh/'LICENSE.txt')
+fwfiles=['iwlwifi-so-a0-gf-a0-89.ucode','iwlwifi-so-a0-gf-a0.pnvm','LICENCE.iwlwifi_firmware']
+f=package('jrccp-ax211-firmware','2026.12.14','Intel AX211 SO 89 and matched PNVM','Intel-redistributable','@TARGET_x86_64',[
+    (p,'lib/firmware/'+p,'DATA') for p in fwfiles[:2]]+[(fwfiles[2],'usr/share/licenses/jrccp-ax211-firmware/'+fwfiles[2],'DATA')])
+for p in fwfiles: shutil.copyfile(assets/p,f/p)
+for p in [dae/'dae',h/'honk-core',agh/'AdGuardHome']:
+    out=subprocess.check_output(['readelf','-h',p],text=True)
+    assert 'Advanced Micro Devices X86-64' in out,(p,out)
+assert "option enabled '0'" in (agh/'files/adguardhome.conf').read_text()
+assert "option enabled '0'" in (dae/'files/dae.config').read_text()
+for name,prog in [('dae','dae'),('honk','honk-core')]:
+    p=dst/name/f'files/{name}.init'
+    edit(p,f'PROG="/usr/bin/{prog}"',f'PROG="/usr/bin/{prog}"\nFLOCK="/usr/bin/util-linux-flock"\nPROXY_LOCK="/var/lock/jrccp-proxy-core.lock"')
+    edit(p,'procd_set_param command "$PROG"', 'mkdir -p /var/lock\n\tprocd_set_param command "$FLOCK" -n -F "$PROXY_LOCK" "$PROG"')
+    if name=='honk':
+        edit(p,'want="$PROG\n--config','want="$FLOCK\n-n\n-F\n$PROXY_LOCK\n$PROG\n--config')
+    else:
+        edit(p,'stop_service() {','''stop_service() {
+\t# Hold the same lock during shared namespace cleanup.
+\tmkdir -p /var/lock
+\texec 9>"$PROXY_LOCK"
+\t"$FLOCK" -n 9 || return 0''')
+    subprocess.run(['sh','-n',p],check=True)
+for n in ('luci-app-honk','luci-lib-daeuniverse'):
+    clone_dir(honk/n,dst/n)
+    p=dst/n/'Makefile'
+    # Versions must be independent of the containing Git checkout.
+    if not re.search(r'^PKG_VERSION\s*[:?]?=',p.read_text(),re.M):
+        edit(p,'include $(TOPDIR)/rules.mk','include $(TOPDIR)/rules.mk\n\nPKG_VERSION:=20261125\nPKG_RELEASE:=1')
+a=dst/'luci-app-daede'
+clone_dir(daede/'luci-app-daede',a)
+(dst/'daed/files').mkdir(parents=True)
+shutil.copyfile(daede/'daed/files/daed.config',dst/'daed/files/daed.config')
+edit(a/'root/etc/config/daede',"option active_backend 'daed'","option active_backend 'dae'")
+p=a/'root/etc/uci-defaults/90-luci-app-daede-init'
+s=p.read_text();s=s.replace('\n\trm -f /etc/config/daed_luci\n','\n\t# Keep the original legacy configuration for rollback.\n',1)
+assert s.endswith('exit 0\n')
+p.write_text(s[:-7]+'''if [ -x /etc/init.d/dae ] && [ ! -x /etc/init.d/daed ]; then
+\tif [ "$(uci -q get daede.config.active_backend)" != dae ]; then
+\t\tuci -q set daede.config.active_backend=dae
+\t\tuci -q commit daede
+\tfi
+fi
+exit 0
+''')
+acl=a/'root/usr/share/rpcd/acl.d/luci-app-daede.json'
+s=acl.read_text()
+s=re.sub(r'/\*[^*]*\*/','',s,flags=re.S)
+d=json.loads(s)
+for sec in d.values():
+    files=sec.get('write',{}).get('file',{})
+    files.pop('/sbin/ip netns del daens',None)
+acl.write_text(json.dumps(d,ensure_ascii=False,indent=2)+'\n')
+p=root/'include/rootfs.mk'
+edit(p,'if ! echo " $(3) " | grep -q','if ! echo " $(3) dae honk adguardhome dockerd " | grep -q')
+print('Staged three official binaries, AX211 firmware, maintained LuCI and fail-closed proxy arbitration.')

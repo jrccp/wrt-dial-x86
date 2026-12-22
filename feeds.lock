@@ -1,0 +1,5 @@
+src-git packages https://github.com/immortalwrt/packages.git^1b1c520da8b5249c6c902e42bf6685c21c5e4d55
+src-git luci https://github.com/immortalwrt/luci.git^5ee584a3bab1e8766c1adc9e0aae260ee766584d
+src-git routing https://github.com/openwrt/routing.git^e6ce3af430da766998bcc8c4f6126e2892f60743
+src-git telephony https://github.com/openwrt/telephony.git^06feffc2c154993f555b43756ef7db6dd7e58225
+src-git video https://github.com/openwrt/video.git^dcc17f1e849233246aac8f3233e0a2e04213f993

@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+git init upstream
+git -C upstream fetch --depth=1 https://github.com/immortalwrt/immortalwrt.git 78eb1c4aeb24ef3f48676a682255beb7fa31bc8b
+git -C upstream checkout --detach FETCH_HEAD
+test "$(git -C upstream rev-parse HEAD)" = 78eb1c4aeb24ef3f48676a682255beb7fa31bc8b
+pin() {
+  git init "$1"
+  git -C "$1" fetch --depth=1 "$2" "$3"
+  git -C "$1" checkout --detach FETCH_HEAD
+  test "$(git -C "$1" rev-parse HEAD)" = "$3"
+}
+pin sources/daede https://github.com/kenzok8/openwrt-daede.git 75fa363da809c3b6b74a02f8a2d1abca2d4758c3
+pin sources/honk https://github.com/daeuniverse/openwrt-packages.git 2feceaca37f9f54754a95a574a86220f508854ac
+mkdir -p sources/assets
+asset() {
+  curl -fsSL --retry 3 "$1" -o "sources/assets/$2"
+  printf '%s  %s\n' "$3" "sources/assets/$2" | sha256sum -c
+}
+asset https://github.com/daeuniverse/dae/releases/download/v2.1.3/dae-linux-x86_64.tar.xz dae.tar.xz 739e22572ca9ea14c1090c88ad2c54054efcc23d6b341ebbb576b04072382f5c
+asset https://github.com/daeuniverse/honk/releases/download/v0.1.0-beta.7/honk-core-v0.1.0-beta.7-x86_64-unknown-linux-musl-stock-full.tar.gz honk.tar.gz 83d5267e3c95431405d1fb4c74c7586627419e6a98649b3d49aa1abde28eb653
+asset https://github.com/AdguardTeam/AdGuardHome/releases/download/v1.0.2/AdGuardHome_linux_amd64.tar.gz agh.tar.gz 65272303eebdbf85f12a752e3c6e779c2761aa77f98ee03f9ff20134314fec2c
+fwbase='https://kernel.googlesource.com/pub/scm/linux/kernel/git/firmware/linux-firmware/+/7fce6f02416348da6dd874c627550bfea12fb8ad'
+for p in intel/iwlwifi/iwlwifi-so-a0-gf-a0-89.ucode intel/iwlwifi/iwlwifi-so-a0-gf-a0.pnvm LICENCE.iwlwifi_firmware; do
+  curl --globoff -fsSL --retry 3 "$fwbase/$p?format=TEXT" | base64 -d > "sources/assets/${p##*/}"
+  test -s "sources/assets/${p##*/}"
+done
+sha256sum sources/assets/iwlwifi-* > ax211-inputs.sha256
+cp feeds.lock upstream/feeds.conf
+cp x86.config upstream/.config
+cd upstream
+grep -Fx 'KERNEL_PATCHVER:=6.18' target/linux/x86/Makefile
+grep -Fx 'LINUX_VERSION-6.18 = .67' target/linux/generic/kernel-6.18
+cat >target/linux/generic/kernel-6.18 <<'EOF'
+LINUX_VERSION-6.18 = .70
+LINUX_KERNEL_HASH-6.18.70 = 92226180b2aebb92a50e71842f84d94d032ac5bbca38adbb9fd975ddeba4c31c
+EOF
+./scripts/feeds update -a
+while read -r kind name url; do
+  test "$kind" = src-git
+  test "$(git -C "feeds/$name" rev-parse HEAD)" = "${url##*^}"
+done < feeds.conf
+./scripts/feeds install -a
+for p in dae daed luci-app-dae luci-app-daed luci-app-daede honk luci-app-honk luci-lib-daeuniverse adguardhome; do
+  for link in package/feeds/*/"$p"; do
+    if [ -e "$link" ] || [ -L "$link" ]; then test -L "$link"; rm -- "$link"; fi
+  done
+done
+cd "$root"
+python3 scripts/stage-packages.py
+cd upstream
+make defconfig
+python3 - <<'PY'
+from pathlib import Path
+import re
+c=Path('.config').read_text().splitlines()
+for line in Path('../x86.config').read_text().splitlines():
+    if line.startswith('CONFIG_PACKAGE_') or any(line.startswith(k) for k in (
+            'CONFIG_TARGET_x86_64_DEVICE_generic=', 'CONFIG_TARGET_KERNEL_PARTSIZE=', 'CONFIG_TARGET_ROOTFS_PARTSIZE=',
+            'CONFIG_GRUB_EFI_IMAGES=', 'CONFIG_GRUB_IMAGES=', 'CONFIG_TARGET_ROOTFS_SQUASHFS=',
+            'CONFIG_KERNEL_DEBUG_INFO_BTF=', 'CONFIG_SIGNED_PACKAGES=', 'CONFIG_SIGN_EACH_PACKAGE=')):
+        assert line in c, f'defconfig did not preserve {line}'
+assert 'CONFIG_PACKAGE_daed=y' not in c and 'CONFIG_PACKAGE_daed=m' not in c
+c=Path('tmp/.packageinfo').read_text()
+for pkg,version in [('dae','2.1.3-r1'),('honk','0.1.0_beta7-r1'),('adguardhome','1.0.2-r1'),('luci-app-daede','1.18.0-r1'),('jrccp-ax211-firmware','2026.12.14-r1')]:
+    assert len(re.findall(r'^Package: '+re.escape(pkg)+r'$',c,re.M))==1,pkg
+    marker='Source-Makefile: package/jrccp/'+pkg+'/Makefile\n'
+    block=c.split(marker,1)[1].split('\nSource-Makefile:',1)[0]
+    assert 'Version: '+version+'\n' in block,(pkg,block[:400])
+PY
+mkdir -p dl
+curl -fsSL --retry 3 https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.70.tar.xz -o dl/linux-6.18.70.tar.xz
+printf '%s\n' '92226180b2aebb92a50e71842f84d94d032ac5bbca38adbb9fd975ddeba4c31c  dl/linux-6.18.70.tar.xz' | sha256sum -c

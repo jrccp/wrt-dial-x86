@@ -1,0 +1,97 @@
+name: x86_64 complete BIOS GPT sysupgrade
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/build-x86.yml', 'scripts/**', 'x86.config', 'feeds.lock']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install isolated x86 build and BIOS test dependencies
+        run: |
+          set -Eeuo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential clang llvm lld flex g++-multilib gcc-multilib bison gawk gettext git libncurses-dev libssl-dev libelf-dev libyaml-dev python3 python3-pexpect zlib1g-dev rsync swig unzip file wget curl libtool autoconf automake autopoint texinfo xxd zstd libzstd-dev libdeflate-dev pkgconf dwarves qemu-system-x86 qemu-utils gptfdisk dosfstools mtools libfuse3-dev liblzma-dev
+          df -h /
+      - name: Fetch pinned inputs and validate exact build configuration
+        run: bash scripts/prepare.sh
+      - name: Compile full package set, kernel, and sysupgrade disk
+        run: |
+          set -Eeuo pipefail
+          cd upstream
+          make download -j8 V=s > ../download.log 2>&1 || { tail -100 ../download.log; exit 1; }
+          if ! make -j"$(nproc)" > ../compile.log 2>&1; then
+            tail -100 ../compile.log
+            make -j1 V=s > ../retry.log 2>&1 || { tail -140 ../retry.log; exit 1; }
+          fi
+      - name: Verify installed package manifest and same-build signatures/ABI
+        run: |
+          set -Eeuo pipefail
+          mkdir audit
+          cd upstream
+          shopt -s nullglob
+          roots=(staging_dir/target-x86_64_*/root-x86)
+          test "${#roots[@]}" -eq 1
+          root="$PWD/${roots[0]}"
+          apk="$PWD/staging_dir/host/bin/apk"
+          test -x "$apk"
+          test -d "$root/etc/apk/keys"
+          "$apk" --root "$root" --arch x86_64 --no-network --repositories-file /dev/null list --quiet --manifest | LC_ALL=C sort > ../audit/IMAGE-PACKAGES.txt
+          for pkg in luci ppp-mod-pppoe dae luci-app-daede honk luci-app-honk adguardhome docker dockerd docker-compose luci-app-dockerman iwlwifi-firmware-ax210 jrccp-ax211-firmware kmod-iwlwifi; do
+            awk -v p="$pkg" '$1==p{f=1}END{exit !f}' ../audit/IMAGE-PACKAGES.txt
+          done
+          if grep -q '^daed ' ../audit/IMAGE-PACKAGES.txt; then exit 1; fi
+          abi="$(awk '$1=="kernel"{print $2}' ../audit/IMAGE-PACKAGES.txt)"
+          test -n "$abi"
+          printf '%s\n' "$abi" > ../audit/KERNEL-ABI.txt
+          modules=(bin/targets/x86/64/packages/kmod-*.apk)
+          test "${#modules[@]}" -gt 0
+          for p in "${modules[@]}"; do
+            "$apk" --keys-dir "$root/etc/apk/keys" --no-network adbdump "$p" > ../audit/current-apk-meta.txt
+            grep -F "kernel=$abi" ../audit/current-apk-meta.txt
+          done
+          rm ../audit/current-apk-meta.txt
+          find bin -type f -name '*.apk' -print0 | xargs -0 -r -n1 "$apk" --keys-dir "$root/etc/apk/keys" --no-network verify > ../audit/APK-VERIFY.txt
+          test -s ../audit/APK-VERIFY.txt
+          vmlinux=(build_dir/target-*/linux-x86_64/linux-6.18.70/vmlinux)
+          test "${#vmlinux[@]}" -eq 1
+          readelf -SW "${vmlinux[0]}" > ../audit/ELF-SECTIONS.txt
+          grep -Eq '[[:space:]]\.BTF[[:space:]]' ../audit/ELF-SECTIONS.txt
+          cp .config ../audit/DEFCONFIG.txt
+      - name: Check actual GPT geometry and boot exact image with BIOS in isolated QEMU
+        run: |
+          set -Eeuo pipefail
+          shopt -s nullglob
+          files=(upstream/bin/targets/x86/64/*generic-squashfs-combined-efi.img.gz)
+          test "${#files[@]}" -eq 1
+          python3 scripts/audit.py "${files[0]}" audit | tee audit/BIOS-GPT.txt
+          rm audit/audit.raw
+          mkdir release
+          cp "${files[0]}" release/jrccp-x86-64-6.18.70-gpt-squashfs-sysupgrade.img.gz
+          (cd release && sha256sum -- *.img.gz > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+      - name: Preserve audit diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: x86-internal-audit
+          path: |
+            audit/*.txt
+            audit/qemu.log
+            ax211-inputs.sha256
+            download.log
+            retry.log
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Publish single audited image and digest to Actions
+        uses: actions/upload-artifact@v4
+        with:
+          name: x86-64-6.18.70-gpt-sysupgrade
+          path: release/
+          if-no-files-found: error
+          retention-days: 7
