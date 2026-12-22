@@ -211,6 +211,16 @@ p.write_bytes(b)
 print('301-01 execmem context rebased without changing functionality')
 PY
 
+# Native OpenWrt world depends on tools/stamp-compile first. Calling the
+# kernel preparation targets directly on a fresh tree previously reached
+# the final Host/Prepare command then failed because the staged sed did
+# not exist. Stage the actual pinned OpenWrt host tools (no host symlink,
+# system sed override, or bypass), reuse those built stamps in world, and
+# verify the exact GNU sed implementation from the pinned recipe.
+make -j"$(nproc)" tools/install V=s
+test -x staging_dir/host/bin/sed
+staging_dir/host/bin/sed --version | grep -Ex '(.*/)?sed \(GNU sed\) 4\.10'
+
 # Prepare BOTH genuine OpenWrt patch chains before the expensive world build.
 # Zero fuzz required only for kernel preparation calls.
 make -j1 toolchain/kernel-headers/prepare V=s PATCH='patch --fuzz=0'
