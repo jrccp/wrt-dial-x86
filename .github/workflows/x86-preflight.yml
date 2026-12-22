@@ -1,0 +1,67 @@
+name: x86_64 locked-source build preflight
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/x86-preflight.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Fetch exact ImmortalWrt 6.18 x86 baseline
+        run: |
+          set -Eeuo pipefail
+          git init upstream
+          git -C upstream fetch --depth=1 https://github.com/immortalwrt/immortalwrt.git 78eb1c4aeb24ef3f48676a682255beb7fa31bc8b
+          git -C upstream checkout --detach FETCH_HEAD
+          test "$(git -C upstream rev-parse HEAD)" = 78eb1c4aeb24ef3f48676a682255beb7fa31bc8b
+          grep -Fx 'KERNEL_PATCHVER:=6.18' upstream/target/linux/x86/Makefile
+          grep -F '$(CONFIG_TARGET_KERNEL_PARTSIZE)' upstream/target/linux/x86/image/Makefile
+          grep -F '$(CONFIG_TARGET_ROOTFS_PARTSIZE)' upstream/target/linux/x86/image/Makefile
+          git -C upstream grep -n 'LINUX_VERSION-6.18.*67' || git -C upstream grep -n 'LINUX_VERSION-6.18.*\.67'
+      - name: Verify Linux 6.18.70 and release-asset inputs
+        run: |
+          set -Eeuo pipefail
+          curl -fsSL --retry 3 https://www.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc -o kernel-sums
+          grep -Fx '92226180b2aebb92a50e71842f84d94d032ac5bbca38adbb9fd975ddeba4c31c  linux-6.18.70.tar.xz' kernel-sums
+          curl -fsSL --retry 3 https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.70.tar.xz -o linux-6.18.70.tar.xz
+          printf '%s\n' '92226180b2aebb92a50e71842f84d94d032ac5bbca38adbb9fd975ddeba4c31c  linux-6.18.70.tar.xz' | sha256sum -c
+          check_asset() {
+            curl -fsSL --retry 3 "$1" -o "$2"
+            printf '%s  %s\n' "$3" "$2" | sha256sum -c
+            tar -tf "$2" > "$2.members"
+          }
+          check_asset https://github.com/daeuniverse/dae/releases/download/v2.1.3/dae-linux-x86_64.tar.xz dae.tar.xz 739e22572ca9ea14c1090c88ad2c54054efcc23d6b341ebbb576b04072382f5c
+          check_asset https://github.com/daeuniverse/honk/releases/download/v0.1.0-beta.7/honk-core-v0.1.0-beta.7-x86_64-unknown-linux-musl-stock-full.tar.gz honk.tar.gz 83d5267e3c95431405d1fb4c74c7586627419e6a98649b3d49aa1abde28eb653
+          check_asset https://github.com/AdguardTeam/AdGuardHome/releases/download/v1.0.2/AdGuardHome_linux_amd64.tar.gz agh.tar.gz 65272303eebdbf85f12a752e3c6e779c2761aa77f98ee03f9ff20134314fec2c
+      - name: Verify maintained package snapshots and selected package manifests
+        run: |
+          set -Eeuo pipefail
+          pin() {
+            git init "$1"
+            git -C "$1" fetch --depth=1 "$2" "$3"
+            git -C "$1" checkout --detach FETCH_HEAD
+            test "$(git -C "$1" rev-parse HEAD)" = "$3"
+          }
+          pin daede https://github.com/kenzok8/openwrt-daede.git 75fa363da809c3b6b74a02f8a2d1abca2d4758c3
+          pin proxy https://github.com/daeuniverse/openwrt-packages.git 2feceaca37f9f54754a95a574a86220f508854ac
+          pin packages https://github.com/immortalwrt/packages.git 1b1c520da8b5249c6c902e42bf6685c21c5e4d55
+          pin luci https://github.com/immortalwrt/luci.git 5ee584a3bab1e8766c1adc9e0aae260ee766584d
+          grep -F '1.18.0' daede/luci-app-daede/Makefile
+          test -s packages/utils/docker/Makefile
+          test -s packages/utils/dockerd/Makefile
+          test -s packages/utils/docker-compose/Makefile
+          test -s luci/applications/luci-app-dockerman/Makefile
+          git -C upstream grep -n 'iwlwifi-firmware-ax210' -- package/firmware
+          printf '%s\n' 'Verified locked inputs. This preflight does not publish a flashable image.'
+      - name: Keep source release inventories
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: x86-locked-source-preflight
+          path: '*.members'
+          if-no-files-found: ignore
+          retention-days: 7
