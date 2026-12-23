@@ -27,6 +27,8 @@ mkdir -p "$DATA"
 mount -t ext4 /dev/vda3 "$DATA"
 [ -f "$DATA/p0-partition-marker.txt" ]
 [ -d "$DATA/docker" ]
+sh "$TRANS/p0-program-manifest.sh" > "$DATA/fresh-programs.sha256"
+test -s "$DATA/fresh-programs.sha256"
 # Bind by UUID, not by vda numbering. The extra GPT data partition is part of this test fixture.
 [ -f /etc/config/fstab ] || touch /etc/config/fstab
 uci -q delete fstab.p0_data || :
@@ -206,6 +208,12 @@ sha256sum /etc/dae/config.dae /etc/dae/subscriptions/p0-fixture.sub \
     /www/luci-static/argon/background/p0-fixture.png /www/luci-static/argon/branding/current.json \
     "/www/luci-static/argon/branding/image-$brand_hash.png" "/www/luci-static/argon/branding/image-$brand_hash.webmanifest" \
     > "$DATA/retained-data.sha256"
+# Same-device core UCI should need no generic migration.
+for c in network firewall dhcp system fstab wireless; do
+    [ -f "/etc/config/$c" ] || continue
+    uci -q export "$c" | sha256sum | sed "s/  -/  $c/"
+done > "$DATA/core-uci-semantic.sha256"
+for c in network firewall dhcp system fstab wireless; do [ ! -f "/etc/config/$c" ] || sha256sum "/etc/config/$c"; done > "$DATA/core-uci-byte.sha256"
 printf 'configured-before-upgrade\n' > "$DATA/p0-setup-complete"
 sysupgrade -T "$IMG"
 sync

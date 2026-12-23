@@ -42,6 +42,11 @@ pidof dae daed daed-guard honk-core AdGuardHome dockerd containerd >/dev/null 2>
 out="$(mktemp -d "$dest/jrccp-legacy-export.XXXXXX")" || fail 'cannot create private export directory'
 echo "Local root-only backup directory: $out"
 sysupgrade -l >"$out/stock-paths.txt" || fail 'backup list failed'
+if jrccp_filter_backup_list < "$out/stock-paths.txt" > "$out/data-selection-filtered.txt" && jrccp_x86_select_current_data < "$out/data-selection-filtered.txt" > "$out/data-selection-reviewed.txt"; then
+ echo 'Private candidate data selection prepared, but backend/new runtime still requires validation.'
+else
+ echo 'P0: custom/unsafe file selection requires manual local data mapping. Historical archive remains separate.'
+fi
 docker_root="$(jrccp_x86_docker_root "" 2>/dev/null || :)"
 if [ -n "$docker_root" ] && grep -Fq "$docker_root/" "$out/stock-paths.txt"; then
  fail 'stock list includes Docker data; backup external Docker volume separately'

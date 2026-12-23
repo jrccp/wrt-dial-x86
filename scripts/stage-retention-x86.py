@@ -11,6 +11,8 @@ ROOT=A.target.resolve();HERE=Path(__file__).resolve().parent
 BASE="package/base-files/files/"
 DOCKER="feeds/packages/utils/dockerd/files/dockerd.init"
 DAEDE="package/jrccp/luci-app-daede/root/etc/uci-defaults/90-luci-app-daede-init"
+SETTINGS="package/emortal/default-settings/files/99-default-settings"
+CHINESE="package/emortal/default-settings/files/99-default-settings-chinese"
 checks={
  BASE+"sbin/sysupgrade":"89ae066aeaebe56f8b8b2059f6e11b7eb0fef5f2f028a11e1eee6fd42e8a1bd8",
  BASE+"etc/init.d/done":"5e1a170f7855f5294fb2c026301d7165695a081dca095780a0b898319c6b6252",
@@ -18,6 +20,8 @@ checks={
  BASE+"lib/preinit/80_mount_root":"49dd41d36e10a3d6d0c2d7598ba84c13f20a72236aeb2999b65866e5994cebe6",
  DOCKER:"36573a8260be9392a9adc1e19a5874480a133681bcfcf08b41a214d2ffbad49b",
  DAEDE:"f46856310be07484bdf11870e7fde09cddceb3d96331c3c034254fe708a99e69",
+ SETTINGS:"9544defaad5e71ec52d6d2795b36fdf25e9a10ef339e8e68e3ec95de3c0f07a9",
+ CHINESE:"c526e75f0edd34d6334f1bd002e3f756f2703e63bfe35eae085fce449c9a1e11",
 }
 old={}
 for path,sha in checks.items():
@@ -226,12 +230,28 @@ s=once(s,'''if [ -x /etc/init.d/dae ] && [ ! -x /etc/init.d/daed ]; then
 fi
 ''','''# Fresh package config already selects dae. Never rewrite restored backend identity.
 ''')
+# The pinned DAE init already contains the correct timezone/asset path: byte-for-byte
+# replay of all four upstream sed statements is identical. Avoid rewriting program
+# files at first boot and avoid fresh-only old Daed geodata links.
+a=s.index('# Remove --disable-timestamp from dae init')
+b=s.index('# Seed default dae form sections',a)
+s=s[:a]+'''# All required program/asset files are staged at build time. No old Daed links.\n\n'''+s[b:]
+new[p]=s
+p=SETTINGS;s=old[p]
+s=once(s,'ln -sf "/sbin/ip" "/usr/bin/ip"\n','# /usr/bin/ip compatibility symlink installed with the new image.\n')
+new[p]=s
+p=CHINESE;s=old[p]
+s=once(s,'sed -i.bak ', 'sed -i ')
 new[p]=s
 for path,s in new.items():
     f=ROOT/path;f.write_text(s)
     subprocess.run(["sh","-n",str(f)],check=True)
     print("PATCH",path,hashlib.sha256(f.read_bytes()).hexdigest())
 overlay=ROOT/"files"
+iplink=overlay/"usr/bin/ip";iplink.parent.mkdir(parents=True,exist_ok=True)
+if iplink.exists() or iplink.is_symlink():raise SystemExit("P0 build-time ip link already exists")
+iplink.symlink_to("/sbin/ip")
+print("NEW files/usr/bin/ip -> /sbin/ip")
 helper=overlay/"usr/libexec/jrccp-retention.sh";helper.parent.mkdir(parents=True,exist_ok=True)
 shutil.copyfile(HERE/"jrccp-retention-x86.sh",helper);helper.chmod(0o755)
 subprocess.run(["sh","-n",str(helper)],check=True)

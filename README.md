@@ -38,3 +38,12 @@ The image contains only common defaults, selected requested software, BusyBox st
 - BusyBox custom enables STAT + FEATURE_STAT_FORMAT only; exact default applet comparison before building. No separate GNU stat package. CI checks actual same-build stat semantics, package footprint, no redundant migration processes/packages, and original signed-image/P0 upgrade gates. Host same-source size measurement is not target installed image size.
 
 The isolated CI uses only invented configuration: true AGH no-fallback DNS behavior, Honk mock dataplane/control-plane with local A/AAAA, real DAE parser and old-schema SQLite fixture. It does not prove real network capture, proxy node compatibility, old physical/PVE disk upgrade, or the customer's DNS-leak behavior. Those are independent private migration/activation gates.
+
+
+## P0-v6: same-image fresh/retained programs and immutable package defaults
+
+Preserve the same-device core UCI byte/semantic data rather than generically converting network/PPPoE/firewall/IPv6. An old package program may not replace a new one: old geo database package files, distro feed paths, packaged PPP hook and profile program are not injected as data. Identical source-ROM PPP/profile scripts are redundant, modified scripts need explicit private review instead of being silently discarded. Genuine user configuration (including allowed UCI and user-owned policy data) is kept separate. Build-time ip compatibility link and staged native DAE init/assets eliminate unnecessary first boot program rewriting and obsolete Daed geo links.
+
+CI compares live file/link type, metadata and SHA of system programs, package libs/drivers, core scripts and program assets between fresh boot and retained upgrade, exempting only known user configuration/media. Core network/firewall/dhcp/system/fstab/wireless configuration is compared both semantic UCI export SHA and exact file bytes. Actual second boot and Docker volume checks remain mandatory. Boot-ready elapsed times are measured in isolated VM, not advertised as production recovery time. No manifest check or migration tool is installed in the final firmware.
+
+BusyBox v6 fixes a real v5 preflight discrepancy: upstream effective oldconfig proved inactive USE_BB_CRYPT_SHA when parent USE_BB_CRYPT is disabled. Preserve LOGIN_SESSION_AS_CHILD explicitly because old effective configuration enabled it; the custom OpenWrt default is conditional on PAM. Other default regression remains a failure. Verify final built config and real stat behavior. 

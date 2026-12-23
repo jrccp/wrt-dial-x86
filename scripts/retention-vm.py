@@ -3,6 +3,7 @@
 No production image or physical disk. Existing audit.raw stays read-only source.
 """
 from pathlib import Path
+import time
 import hashlib,os,shutil,struct,subprocess,sys,tempfile,uuid,zlib
 import pexpect
 img=Path(sys.argv[1]).resolve(); audit=Path(sys.argv[2]).resolve()
@@ -50,7 +51,7 @@ def fixture(work):
     except OSError:shutil.copyfile(img,transstage/'candidate.img.gz')
     with img.open('rb') as f:digest=hashlib.file_digest(f,'sha256').hexdigest()
     (transstage/'candidate.sha256').write_text(digest+'  candidate.img.gz\n')
-    for n in ('p0-guest-setup.sh','p0-guest-verify.sh'):shutil.copyfile(HERE/n,transstage/n)
+    for n in ('p0-guest-setup.sh','p0-guest-verify.sh','p0-program-manifest.sh'):shutil.copyfile(HERE/n,transstage/n)
     trans=work/'transport.ext4'
     make_ext(trans,((img.stat().st_size+(64<<20)+4095)//4096)*4096,transstage)
     print('Verified synthetic p3 extra partition:',got[3],flush=True)
@@ -63,6 +64,7 @@ def qemu_args(disk,trans=None):
     if trans:args+=['-drive',f'file={trans},format=raw,if=virtio,readonly=on']
     return args
 def boot(disk,trans,label,action,expected="completed"):
+    start=time.monotonic()
     with (audit/f'p0-{label}.log').open('w',encoding='utf8') as log:
         vm=pexpect.spawn('qemu-system-x86_64',qemu_args(disk,trans),encoding='utf8',codec_errors='replace',timeout=300,echo=False)
         vm.logfile_read=log
@@ -80,6 +82,7 @@ def boot(disk,trans,label,action,expected="completed"):
                 check('BOOT_READY','i=0; while ! { test "$(cat /etc/jrccp-retention/boot-state.v1 2>/dev/null)" = completed && test ! -e /sysupgrade.tgz && test ! -e /tmp/sysupgrade.tar; }; do i=$((i+1)); test "$i" -lt 120 || break; sleep 1; done; test "$i" -lt 120',180)
             else:
                 check('RECOVERY_READY','i=0; while ! { test "$(cat /etc/jrccp-retention/boot-state.v1 2>/dev/null)" = restore-rejected && test -f /sysupgrade.tgz; }; do i=$((i+1)); test "$i" -lt 120 || break; sleep 1; done; test "$i" -lt 120',180)
+            print('P0_BOOT_READY_SECONDS',label,round(time.monotonic()-start,3),flush=True)
             if trans:check('MOUNT_TRANSPORT','mkdir -p /mnt/p0-transport && mount -t ext4 -o ro /dev/vdb /mnt/p0-transport')
             action(vm,check)
         finally:

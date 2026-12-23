@@ -234,8 +234,9 @@ jrccp_filter_backup_list() {
         if(p=="www/luci-static/argon/background/README.md") next;
         if(argon_leaf(p)) {print $0;next}
         if(p~/^www\/luci-static\/argon\/(background|branding)(\/|$)/) {bad=1;next}
-        if(p~/^(bin|sbin|lib|www|tmp|run|proc|sys|dev|overlay|rom)(\/|$)|^var\/(run|lock|tmp)(\/|$)|^usr\/(bin|sbin|lib|libexec)(\/|$)|^usr\/share\/(rpcd|ucode|luci)(\/|$)|^etc\/(uci-defaults|init\.d|rc\.d|board\.d|hotplug\.d|rc\.button)(\/|$)/) next;
+        if(p~/^(bin|sbin|lib|www|tmp|run|proc|sys|dev|overlay|rom)(\/|$)|^var\/(run|lock|tmp)(\/|$)|^usr\/(bin|sbin|lib|libexec)(\/|$)|^usr\/share\/(rpcd|ucode|luci|dae|daed|v2ray|xray)(\/|$)|^etc\/(uci-defaults|init\.d|rc\.d|board\.d|hotplug\.d|rc\.button)(\/|$)/) next;
         if(p~/^etc\/jrccp-retention\/(service-intent\.v1|docker-data-intent\.v1|boot-state\.v1|last-service-plan\.v1|service-plan-applied\.v1|restore-rejected\.v1|recovery(\/.*)?|quarantine(\/.*)?)$/)next;
+        if(p~/^etc\/apk\/(world|repositories\.d\/distfeeds\.list(\.bak)?)$/)next;
         print $0;
       } END{exit !!bad}'
 }
@@ -551,7 +552,9 @@ jrccp_validate_archive() (
           else if(ty[k]=="-" && argon_leaf(p)) {if(substr(detail[k],4,1)!="-" || substr(detail[k],7,1)!="-" || substr(detail[k],10,1)!="-") bad=1;else print $0;}
           else bad=1;
         }
-        if (p~/^(bin|sbin|lib|tmp|run|proc|sys|dev|overlay|rom)(\/|$)|^var\/(run|lock|tmp)(\/|$)|^usr\/(bin|sbin|lib|libexec)(\/|$)|^usr\/share\/(rpcd|ucode|luci)(\/|$)|^etc\/(init\.d|rc\.d|board\.d|hotplug\.d|rc\.button)(\/|$)/) bad=1;
+        if (p~/^(bin|sbin|lib|tmp|run|proc|sys|dev|overlay|rom)(\/|$)|^var\/(run|lock|tmp)(\/|$)|^usr\/(bin|sbin|lib|libexec)(\/|$)|^usr\/share\/(rpcd|ucode|luci|dae|daed|v2ray|xray)(\/|$)|^etc\/(init\.d|rc\.d|board\.d|hotplug\.d|rc\.button)(\/|$)/) bad=1;
+        if(p~/^etc\/apk\/(world|repositories\.d\/distfeeds\.list(\.bak)?)$/) bad=1;
+        if(p~/^etc\/ppp\/(ip-up|ip-down|ipv6-up|ipv6-down)$/ || p~/^etc\/profile\.d\/[^\/]+$/) bad=1;
         if(p~/^etc\/uci-defaults(\/|$)/ && !(p=="etc/uci-defaults"&&ty[k]=="d") && !(p=="etc/uci-defaults/10_disable_services"&&ty[k]=="-")) bad=1;
         if(p~/^etc\/jrccp-retention\/(boot-state\.v1|last-service-plan\.v1|service-plan-applied\.v1|recovery|quarantine)(\/|$)/) bad=1;
         if(ty[k]!="d" && seen[p]++) bad=1;
@@ -590,6 +593,13 @@ jrccp_x86_select_current_data() {
         [ -n "$p" ] || return 1
         full="/${p#/}"
         [ -f "$full" ] && [ ! -L "$full" ] && [ "$(readlink -f "$full")" = "$full" ] || return 1
+        case "$full" in
+           /etc/ppp/ip-up|/etc/ppp/ip-down|/etc/ppp/ipv6-up|/etc/ppp/ipv6-down|/etc/profile.d/*)
+              # Stock program identical to source ROM is redundant; modified hooks
+              # must be privately reviewed/adapted to the new release, never silently copied.
+              [ -f "/rom$full" ] && cmp -s "$full" "/rom$full" || return 1
+              continue;;
+        esac
         printf '%s\n' "$full"
     done
 }

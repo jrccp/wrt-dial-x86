@@ -18,6 +18,15 @@ done
 [ "$(cat "$DATA/p0-setup-complete")" = configured-before-upgrade ]
 [ "$(cat "$DATA/p0-partition-marker.txt")" = p0-extra-partition ]
 sha256sum -c "$DATA/retained-data.sha256"
+sh /mnt/p0-transport/p0-program-manifest.sh > /tmp/current-programs.sha256
+cmp "$DATA/fresh-programs.sha256" /tmp/current-programs.sha256 || { diff -u "$DATA/fresh-programs.sha256" /tmp/current-programs.sha256; exit 1; }
+for c in network firewall dhcp system fstab wireless; do
+    [ -f "/etc/config/$c" ] || continue
+    uci -q export "$c" | sha256sum | sed "s/  -/  $c/"
+done >/tmp/current-core-uci.sha256
+cmp "$DATA/core-uci-semantic.sha256" /tmp/current-core-uci.sha256 || { diff -u "$DATA/core-uci-semantic.sha256" /tmp/current-core-uci.sha256; exit 1; }
+sha256sum -c "$DATA/core-uci-byte.sha256"
+echo 'Same-image fresh/retained program SHA/type/mode and core UCI semantics/bytes equal.' 
 [ "$(uci -q get dhcp.@dnsmasq[0].noresolv)" = 1 ]
 [ "$(uci -q get dhcp.@dnsmasq[0].server)" = 127.0.0.1#1856 ]
 # Fixture proves config survives, not unobserved real DNS data-plane behavior.
