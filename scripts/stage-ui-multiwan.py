@@ -106,6 +106,11 @@ config.append("""config rule 'lan_balanced'
 	option use_policy 'wired_wifi'
 """)
 source.write_text('\n'.join(config))
+# Prevent an inactive upstream hotplug event from manufacturing the running-state directory.
+edit(mw/'files/etc/hotplug.d/iface/15-mwan3','mwan3_init\n\n/etc/init.d/mwan3 running || {\n\t[ "$MWAN3_STARTUP" = "init" ] || procd_lock\n\tLOG notice "mwan3 hotplug $ACTION on $INTERFACE not called because globally disabled"\n\texit 0\n}',
+     '# Check global state before mwan3_init creates the state directory.\n# The init service creates it before dispatching its startup hotplug events.\n/etc/init.d/mwan3 running || {\n\tLOG notice "mwan3 hotplug $ACTION on $INTERFACE not called because globally disabled"\n\texit 0\n}\n\nmwan3_init')
+subprocess.run(['sh','-n',mw/'files/etc/hotplug.d/iface/15-mwan3'],check=True)
+
 # Avoid mark/rule collision instead of assuming releases agree.
 edit(mw/'files/etc/init.d/mwan3','start_service() {','''start_service() {
 	if pidof dae honk-core >/dev/null 2>&1 ||

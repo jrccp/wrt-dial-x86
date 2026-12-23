@@ -21,9 +21,53 @@ probe_theme() {
     echo "Rendered LuCI login: $theme"
 }
 for theme in argon vantage bootstrap argon; do probe_theme "$theme"; done
-uci set dae.config.enabled=1
-if /etc/init.d/mwan3 start; then echo "mwan3 allowed starting with DAE requested"; exit 1; fi
-uci revert dae
+# A fresh image must have no fabricated MWAN3 runtime state after normal boot.
+if /etc/init.d/mwan3 enabled || test -d /var/run/mwan3; then
+    echo "FAIL: MWAN3 enabled or fabricated state on fresh boot"; exit 1
+fi
+for event in ifup ifdown connected disconnected; do
+    ACTION="$event" INTERFACE=lan DEVICE=br-lan /etc/hotplug.d/iface/15-mwan3
+    test ! -d /var/run/mwan3
+    echo "Disabled hotplug $event did not fabricate MWAN3 state"
+done
+# procd's rc.common does not propagate start_service()'s status. Require a
+# fresh refusal and independently check the resulting state of the service.
+guard='JRCCP: disable the transparent proxy before enabling MWAN3'
+refusals() {
+    logread > /tmp/jrccp-mwan-log
+    awk -v guard="$guard" 'index($0,guard){n++} END{print n+0}' /tmp/jrccp-mwan-log
+}
+for proxy in dae honk; do
+    before=$(refusals)
+    uci set "$proxy.config.enabled=1"
+    test "$(uci get "$proxy.config.enabled")" = 1
+    rc=0
+    /etc/init.d/mwan3 start || rc=$?
+    sleep 1
+    test "$(refusals)" -gt "$before"
+    # Verify the callback itself in addition to exercising the real procd wrapper.
+    inner=0
+    ( set +u; initscript=/etc/init.d/mwan3; . /lib/functions.sh; . "$initscript"; start_service ) || inner=$?
+    test "$inner" = 1
+    if pidof mwan3track mwan3rtmon >/dev/null; then
+        echo "mwan3 active despite $proxy request"; exit 1
+    fi
+    ubus -t 5 call service list '{"name":"mwan3"}' > /tmp/jrccp-mwan-state
+    iptables -t mangle -S > /tmp/jrccp-mwan-rules
+    ip6tables -t mangle -S >> /tmp/jrccp-mwan-rules
+    if grep -Eq '"(instances|running)"' /tmp/jrccp-mwan-state || grep -q 'mwan3_' /tmp/jrccp-mwan-rules; then
+        echo "mwan3 instance or rule despite $proxy request"; exit 1
+    fi
+    ip -4 rule show > /tmp/jrccp-mwan-ip
+    ip -6 rule show >> /tmp/jrccp-mwan-ip
+    if grep -qi '/0x3f00' /tmp/jrccp-mwan-ip; then echo 'MWAN3 fwmark rule unexpectedly live'; exit 1; fi
+    # The candidate explicitly fixes fabricated state. It must not return.
+    if /etc/init.d/mwan3 running || test -d /var/run/mwan3; then
+        echo 'FAIL: globally inactive MWAN3 reports running'; exit 1
+    fi
+    uci revert "$proxy"
+    echo "mwan3 refused $proxy conflict, start_service rc=$inner, wrapper rc=$rc, no service, process or mangle hook"
+done
 # Exercise the exact MWAN3 nft compatibility and policy generator in its own namespace.
 ip netns add md-ci
 trap 'ip netns del md-ci 2>/dev/null || true' EXIT
@@ -45,16 +89,20 @@ mwan3_get_iface_hotplug_state() {
     case " $ONLINE " in *" $1 "*) echo online;; *) echo offline;; esac
 }
 network_get_device() { export "$1=$2"; }
-mwan3_update_iface_to_table
+# The library uses let _tid++ from zero and tests followed by $? for status.
+# Put library calls in conditional context and verify both results and rules.
+mwan3_update_iface_to_table || exit 1
+case "$mwan3_iface_tbl" in *' wan=1 '*'jrccp_md_w2=2 '*'wan_wifi=9 '*) ;; *) exit 1;; esac
 mkdir -p "$MWAN3_STATUS_IPTABLES_LOG_DIR"
 policy_show() {
     export ONLINE="$1"
-    mwan3_create_policies_iptables wired_wifi
+    mwan3_create_policies_iptables wired_wifi || return 1
     iptables -t mangle -S mwan3_policy_wired_wifi
 }
 a="$(policy_show 'wan jrccp_md_w2 wan_wifi')"
 printf '%s\n' "$a" | grep -F -- '--probability 0.5'
 printf '%s\n' "$a" | grep -F 'wan 1 1'
+printf '%s\n' "$a" | grep -F 'jrccp_md_w2 1 2'
 if printf '%s\n' "$a" | grep -F 'wan_wifi 1 '; then echo 'WiFi wrongly included'; exit 1; fi
 b="$(policy_show 'wan_wifi')"
 printf '%s\n' "$b" | grep -F 'wan_wifi 1 1'
