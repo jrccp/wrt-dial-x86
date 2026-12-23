@@ -26,7 +26,7 @@ if /etc/init.d/mwan3 enabled || test -d /var/run/mwan3; then
     echo "FAIL: MWAN3 enabled or fabricated state on fresh boot"; exit 1
 fi
 for event in ifup ifdown connected disconnected; do
-    ACTION="$event" INTERFACE=lan DEVICE=br-lan /etc/hotplug.d/iface/15-mwan3
+    ACTION="$event" INTERFACE=lan DEVICE=br-lan sh /etc/hotplug.d/iface/15-mwan3
     test ! -d /var/run/mwan3
     echo "Disabled hotplug $event did not fabricate MWAN3 state"
 done

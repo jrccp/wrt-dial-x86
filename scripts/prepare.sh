@@ -6,6 +6,8 @@ git init upstream
 git -C upstream fetch --depth=1 https://github.com/immortalwrt/immortalwrt.git 78eb1c4aeb24ef3f48676a682255beb7fa31bc8b
 git -C upstream checkout --detach FETCH_HEAD
 test "$(git -C upstream rev-parse HEAD)" = 78eb1c4aeb24ef3f48676a682255beb7fa31bc8b
+# Apply exact tested upstream security-only package trees, keeping native kernel and upgrade files untouched.
+python3 scripts/apply-security-source-lock.py upstream security-source.lock.json
 pin() {
   git init "$1"
   git -C "$1" fetch --depth=1 "$2" "$3"

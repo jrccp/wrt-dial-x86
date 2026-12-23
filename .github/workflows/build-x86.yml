@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main, 'build/x86-stock-retain-r15-20261223']
-    paths: ['.github/workflows/build-x86.yml', 'scripts/**', 'x86.config', 'feeds.lock']
+    paths: ['.github/workflows/build-x86.yml', 'scripts/**', 'x86.config', 'feeds.lock', 'security-source.lock.json']
 concurrency:
   group: x86-build-${{ github.ref }}
   cancel-in-progress: true
@@ -47,11 +47,11 @@ jobs:
           mkdir candidate
           cp "${files[0]}" candidate/NOT-FOR-FLASH-x86-6.18.70.img.gz
           (cd candidate && sha256sum -- *.img.gz > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
-          printf '%s\n' 'INTERNAL DIAGNOSTIC ONLY. Native retained sysupgrade and complete runtime approval pending.' > candidate/NOT-FOR-FLASH.txt
+          printf '%s\n' 'INTERNAL DIAGNOSTIC ONLY. Exact-image security package and runtime verification pending.' > candidate/NOT-FOR-FLASH.txt
       - name: Upload exact internal candidate regardless of subsequent audit
         uses: actions/upload-artifact@v4
         with:
-          name: x86-stock-r15-NOT-FOR-FLASH
+          name: x86-r18-security-NOT-FOR-FLASH
           path: candidate/
           if-no-files-found: error
           retention-days: 7
@@ -85,7 +85,7 @@ jobs:
             awk -v p="$pkg" '$1==p{f=1}END{exit !f}' ../audit/IMAGE-PACKAGES.txt || { echo "Missing installed package: $pkg"; exit 1; }
           done
           if grep -E '^(daed|xtables-legacy|iptables-zz-legacy|ip6tables-zz-legacy|luci-app-argon-config|luci-app-vantage-updater) ' ../audit/IMAGE-PACKAGES.txt; then echo 'Forbidden conflicting package installed'; exit 1; fi
-          for spec in 'dae 2.1.3-r1' 'luci-app-daede 1.18.0-r1' 'honk 0.1.0_beta7-r1' 'adguardhome 1.0.2-r1' 'jrccp-ax211-firmware 2026.12.14-r1'; do
+          for spec in 'dae 2.1.3-r1' 'luci-app-daede 1.18.0-r1' 'honk 0.1.0_beta7-r1' 'adguardhome 1.0.2-r1' 'jrccp-ax211-firmware 2026.12.14-r1' 'dnsmasq-full 2.93-r28' 'procd 2026.12.14~e9c33ebe-r1' 'iwinfo 2026.12.16~fddb8642-r1' 'libustream-openssl20201210 2026.12.16~56be6cb4-r1' 'ca-bundle 20261130-r1' 'ca-certificates 20261130-r1' 'hostapd-common 2026.12.03~96e58eab-r5' 'busybox 1.38.0-r8' 'dropbear 2026.95-r2' 'odhcpd-ipv6only 2026.12.06~2ff11d6b-r1' 'uclient-fetch 2026.12.14~33d346a8-r2'; do
             grep -Fx "$spec" ../audit/IMAGE-PACKAGES.txt || { echo "Missing pinned version: $spec"; exit 1; }
           done
           grep -E '^(luci-(base|theme|app-vantage)|mwan3|luci-app-jrccp-multidial) ' ../audit/IMAGE-PACKAGES.txt | tee ../audit/LUCI-MULTIWAN-VERSIONS.txt
@@ -164,7 +164,7 @@ jobs:
               print(f'{kind}: actual BIOS boot, VirtIO storage/network driver, installed manifest, signing public key and BTF PASS',flush=True)
           PY
           rm audit/audit.raw
-          printf '%s\n' 'BIOS and VirtIO gates completed; independent native retained sysupgrade still required.' > audit/RUNTIME-BOUNDARY.txt
+          printf '%s\n' 'BIOS and VirtIO gates completed; exact-image independent functional recheck pending.' > audit/RUNTIME-BOUNDARY.txt
       - name: Preserve audit diagnostics
         if: always()
         uses: actions/upload-artifact@v4

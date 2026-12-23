@@ -1,0 +1,56 @@
+{
+  "base": "78eb1c4aeb24ef3f48676a682255beb7fa31bc8b",
+  "head": "717aa637c7fd3301c0255a890b8e9b7811ab4493",
+  "dirs": [
+    {
+      "path": "package/network/services/dnsmasq",
+      "old": "895774c043827e4fcdc22eef263616b7659d9544",
+      "new": "bba0c8e6ad12b9a8e812992c8defafb1732e861a"
+    },
+    {
+      "path": "package/system/procd",
+      "old": "f16228c91dd4ee9e5b66d1dd1dc40e4468b0276c",
+      "new": "ebee7a291c6921c4b467d3a1569e3f1a6f0ed2af"
+    },
+    {
+      "path": "package/network/utils/iwinfo",
+      "old": "4c0daf90bb6c5a14a863ba64bf02aba3d7ae7b7f",
+      "new": "7ea2044213a5beac454f3815e71776a51aadfa2b"
+    },
+    {
+      "path": "package/libs/ustream-ssl",
+      "old": "47216134b5f485d92fcc6ff0f2b47710aba6ee6d",
+      "new": "8d03973d014aef6c02ec6cda631a2dc065fe1ddf"
+    },
+    {
+      "path": "package/system/ca-certificates",
+      "old": "dc688a9ebe62672d410f615b496f5f2f9c539e31",
+      "new": "db706b429807490a2e6c4271ab18228c18d0eb55"
+    },
+    {
+      "path": "package/network/services/hostapd",
+      "old": "4590d766430a8291f40448331f2056c146481d87",
+      "new": "3f7b10c28818a878fe916a4e7ff81cdc30750cf9"
+    },
+    {
+      "path": "package/utils/busybox",
+      "old": "5957066bdc56b0624707d456388cda8a3326fea3",
+      "new": "7fe7946692d97fe7ecdc6bb7b5e762e1ed97a00b"
+    },
+    {
+      "path": "package/network/services/dropbear",
+      "old": "359c7b74a0e6333004a640c56b55634c2b691d5e",
+      "new": "f7e5515192ab9c696ca6d66811d6e94ca34d7d16"
+    },
+    {
+      "path": "package/network/services/odhcpd",
+      "old": "d2a9859ef9d6c904abb543a9ab7414abd92316e4",
+      "new": "184a8e434e9cd73dee113485ad72c24216811f63"
+    },
+    {
+      "path": "package/libs/uclient",
+      "old": "91c652869d26af65a8548ff091f6acc984686eb9",
+      "new": "f718e9bb1601ec45f261240c8098b625bb765f4b"
+    }
+  ]
+}
