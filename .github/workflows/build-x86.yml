@@ -132,7 +132,7 @@ jobs:
                       ]
                       for i,cmd in enumerate(checks):
                           vm.sendline(f'{cmd}; rc=$?; printf "\\n__VIRTIO_%02d_RC_%d__\\n" {i} "$rc"')
-                          vm.expect(rf'\r?\n__VIRTIO_{i:02d}_RC_(\d+)__\r?\n',timeout=90)
+                          vm.expect(rf'\r*\n__VIRTIO_{i:02d}_RC_(\d+)__\r*\n',timeout=90)
                           assert vm.match.group(1)=='0',(kind,i,cmd)
                           print(kind,i,'PASS',flush=True)
                   finally:

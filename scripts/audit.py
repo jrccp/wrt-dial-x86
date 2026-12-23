@@ -97,14 +97,14 @@ with (out/'qemu.log').open('w',encoding='utf8') as log:
         # Keep serial writes small and check each isolated result individually.
         for i,cmd in enumerate(lines):
             vm.sendline(f'{cmd}; rc=$?; printf "\\n__CHECK_%02d_RC_%d__\\n" {i} "$rc"')
-            vm.expect(rf'\r?\n__CHECK_{i:02d}_RC_(\d+)__\r?\n')
+            vm.expect(rf'\r*\n__CHECK_{i:02d}_RC_(\d+)__\r*\n')
             assert vm.match.group(1)=='0',(i,cmd)
 
         # Run integration probes inside the isolated exact-image VM, never on a real router.
         fixture=base64.b64encode(pathlib.Path('scripts/guest-test.sh').read_bytes()).decode('ascii')
         def check(label, cmd, timeout=90):
             vm.sendline(f'{cmd}; rc=$?; printf "\\n__X86_CASE_{label}_RC_%s__\\n" "$rc"')
-            vm.expect(rf'\r?\n__X86_CASE_{label}_RC_(\d+)__\r?\n',timeout=timeout)
+            vm.expect(rf'\r*\n__X86_CASE_{label}_RC_(\d+)__\r*\n',timeout=timeout)
             assert vm.match.group(1)=='0',label
         check('RESET','rm -f /tmp/jrccp-x86-ci.b64')
         for index in range(0,len(fixture),192):
