@@ -63,3 +63,16 @@ c="$(policy_show '')"
 printf '%s\n' "$c" | grep -F 'default'
 echo 'MWAN3 IPv4/IPv6 nft compatibility, connection marks, weighted paths and WiFi-only failover PASS.'
 GUEST
+
+# Native backup semantics against a synthetic owner value. This does not invoke sysupgrade flashing.
+uci set system.@system[0].hostname=jrccp-stock-fixture
+uci commit system
+sysupgrade -l > /tmp/stock-backup-list
+for config in network firewall dhcp system; do grep -Eq "^/?etc/config/$config$" /tmp/stock-backup-list; done
+sysupgrade --create-backup /tmp/stock-synthetic-backup.tar.gz
+tar -tzf /tmp/stock-synthetic-backup.tar.gz > /tmp/stock-backup-members
+for config in network firewall dhcp system; do grep -Eq "^/?etc/config/$config$" /tmp/stock-backup-members; done
+! grep -Eq '^/?(bin|sbin|lib/modules|usr/bin|usr/libexec)/' /tmp/stock-backup-members
+tar -xOzf /tmp/stock-synthetic-backup.tar.gz etc/config/system | grep -Fq jrccp-stock-fixture
+rm -f /tmp/stock-synthetic-backup.tar.gz /tmp/stock-backup-list /tmp/stock-backup-members
+echo 'Native sysupgrade backup includes synthetic core UCI; exact retained reboot pending.'

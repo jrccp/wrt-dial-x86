@@ -2,6 +2,7 @@
 """Audit the exact packaged disk and boot it on isolated BIOS QEMU."""
 import base64, hashlib, pathlib, struct, subprocess, sys, uuid, zlib
 import pexpect
+from stock_boot_readiness import wait_ready
 img=pathlib.Path(sys.argv[1])
 out=pathlib.Path(sys.argv[2]);out.mkdir(exist_ok=True)
 # x86/64 provides VirtIO in the kernel itself. Require built-ins in the compiled kernel.
@@ -50,6 +51,7 @@ with (out/'qemu.log').open('w',encoding='utf8') as log:
         vm.expect('Please press Enter to activate this console')
         vm.sendline('')
         vm.expect(r'root@[^:]*:[^\r\n]*#\s*')
+        wait_ready(vm, 'BIOS')
         root=pathlib.Path('upstream/package/jrccp')
         lines=[
             'test "$(uname -r)" = 6.18.70',
