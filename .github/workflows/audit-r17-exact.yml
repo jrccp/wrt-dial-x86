@@ -1,0 +1,44 @@
+name: Audit exact preserved x86 R17 image only
+on:
+  push:
+    branches: ['audit/x86-r17-exact-20261223']
+    paths: ['.github/workflows/audit-r17-exact.yml', 'scripts/r17-exact-audit.py', 'scripts/guest-test.sh']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  exact-image-runtime-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install isolated audit tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 python3-pexpect
+          python3 scripts/test_stock_boot_readiness.py
+          sh -n scripts/guest-test.sh
+      - name: Retrieve exact immutable candidate from R17 build
+        uses: actions/download-artifact@v4
+        with:
+          name: x86-stock-r15-NOT-FOR-FLASH
+          path: prior-image
+          run-id: 51280057149
+          github-token: ${{ github.token }}
+      - name: Verify and audit identical image without recompiling
+        run: |
+          set -Eeuo pipefail
+          printf '%s  %s\n' '1ebb23ba79f0fe43d924f8272821cff32463f8f0193908b2d485102d37257a56' prior-image/NOT-FOR-FLASH-x86-6.18.70.img.gz | sha256sum -c
+          mkdir -p audit
+          python3 scripts/r17-exact-audit.py prior-image/NOT-FOR-FLASH-x86-6.18.70.img.gz audit | tee audit/RUNTIME.txt
+      - name: Keep only runtime audit logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: x86-r17-exact-runtime-audit-not-firmware
+          path: |
+            audit/*.log
+            audit/*.txt
+          if-no-files-found: ignore
+          retention-days: 7
