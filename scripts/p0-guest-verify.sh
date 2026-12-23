@@ -18,6 +18,19 @@ done
 [ "$(cat "$DATA/p0-setup-complete")" = configured-before-upgrade ]
 [ "$(cat "$DATA/p0-partition-marker.txt")" = p0-extra-partition ]
 sha256sum -c "$DATA/retained-data.sha256"
+[ "$(uci -q get dhcp.@dnsmasq[0].noresolv)" = 1 ]
+[ "$(uci -q get dhcp.@dnsmasq[0].server)" = 127.0.0.1#1856 ]
+# Fixture proves config survives, not unobserved real DNS data-plane behavior.
+recovery=/etc/jrccp-retention/recovery
+archive="$recovery/$(cat "$recovery/latest-archive.v1")"
+test -f "$archive"
+jrccp_validate_archive "$archive" gzip
+actual="$(sha256sum "$archive")"; actual="${actual%% *}"
+test "$(basename "$archive")" = "restore-$actual.tgz"
+test -z "$(sysupgrade -l | grep -F /etc/jrccp-retention/recovery/ || :)"
+test -n "$(find "$recovery" -name 'legacy-default-*.txt' -type f)"
+# No real DNS verification in offline QEMU => no automatic cleanup of archived stale files.
+
 [ "$(uci -q get network.p0wan.proto)" = pppoe ]
 [ "$(uci -q get network.p0wan.username)" = p0-synthetic-user ]
 [ "$(uci -q get network.p0wan.password)" = p0-not-a-real-password ]

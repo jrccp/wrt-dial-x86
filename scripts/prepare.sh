@@ -84,9 +84,14 @@ python3 scripts/stage-packages.py
 python3 scripts/stage-ui-multiwan.py
 python3 scripts/stage-geodata.py
 python3 scripts/test_retention_x86.py
+python3 scripts/test_legacy_daed_export.py upstream/package/jrccp/dae/dae
+# Synthetic DNS-only mock services. Do NOT give them any route outside loopback.
+sudo unshare -n -- sh -c 'ip link set lo up; exec python3 scripts/test_agh_no_fallback.py upstream/package/jrccp/adguardhome/AdGuardHome'
+sudo unshare -n -- sh -c 'ip link set lo up; exec python3 scripts/test_honk_dns.py upstream/package/jrccp/honk/honk-core' 
 python3 scripts/stage-retention-x86.py upstream
 cd upstream
 make defconfig
+python3 ../scripts/compare-busybox-custom.py .config
 python3 - <<'PY'
 from pathlib import Path
 import re

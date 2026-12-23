@@ -6,7 +6,7 @@ HERE=Path(__file__).resolve().parent
 HELPER=HERE/'jrccp-retention-x86.sh'
 
 def run(root, command, want=0):
-    p=subprocess.run(['/bin/sh','-c',f'. "{HELPER}"; {command}'],cwd=HERE,
+    p=subprocess.run(['/bin/sh','-c',f'. "{HELPER}"; JRCCP_CLEANUP_SOURCE=1; . "{HERE/"retention-cleanup-x86.sh"}"; {command}'],cwd=HERE,
                      env={**os.environ,'R':str(root)},capture_output=True,text=True)
     assert p.returncode==want,(command,p.returncode,p.stdout,p.stderr)
     return p.stdout.strip()
@@ -225,5 +225,100 @@ etc/config/system' ''',1)
             environment(new,legacy)
             run(new,'jrccp_x86_legacy_backend_ok "$R"',expected)
             ok('legacy backend gate '+str(legacy))
+        # Actual pinned Argon theme stores user assets under wwW; allow exact data paths only.
+        import hashlib, struct, zlib
+        def chunk(tag,b):return struct.pack('!I',len(b))+tag+b+struct.pack('!I',zlib.crc32(tag+b)&0xffffffff)
+        png=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('!2I5B',16,16,8,2,0,0,0))+chunk(b'IDAT',zlib.compress((b'\0'+b'\xff\0\0'*16)*16))+chunk(b'IEND',b'')
+        sha=hashlib.sha256(png).hexdigest()
+        bg='www/luci-static/argon/background/'
+        branding='www/luci-static/argon/branding/'
+        def theme_archive(name,extra,expected):
+            file=new/name
+            with tarfile.open(file,'w:gz') as tar:
+                for path,kind in safe:
+                    i=tarfile.TarInfo(path);i.mode=0o600
+                    if kind=='dir':i.type=tarfile.DIRTYPE;tar.addfile(i)
+                    else:
+                        data=b'/etc/init.d/honk disable\nexit 0\n' if path.endswith('10_disable_services') else b'synthetic\n'
+                        i.size=len(data);tar.addfile(i,io.BytesIO(data))
+                for path,data in extra:
+                    i=tarfile.TarInfo(path);i.mode=0o644
+                    if data is None:i.type=tarfile.DIRTYPE;i.mode=0o755;tar.addfile(i)
+                    else:i.size=len(data);tar.addfile(i,io.BytesIO(data))
+            run(new,f'jrccp_validate_archive "$R/{name}" gzip',expected)
+            return file
+        dirs=[(n,None) for n in ('www','www/luci-static','www/luci-static/argon',bg.rstrip('/'),branding.rstrip('/'))]
+        image=branding+'image-'+sha+'.png'
+        manifest=branding+'image-'+sha+'.webmanifest'
+        state=branding+'current.json'
+        manifest_data=('{"name":"OpenWrt","display":"standalone","icons":[{"src":"image-'+sha+'.png","sizes":"16x16","type":"image/png"}]}\n').encode()
+        state_data=('{"favicon":"image-'+sha+'.png","logo":""}\n').encode()
+        extra=dirs+[(bg+'fixture.PNG',png),(image,png),(manifest,manifest_data),(state,state_data),(bg+'README.md',b'old package docs')]
+        valid_theme=theme_archive('argon.tgz',extra,0)
+        ok('valid Argon real PNG, branded hash, current.json, webmanifest, stock dirs and legacy README')
+        for label,path,data in [('arbitrary-www','www/index.html',b'old'),
+          ('javascript',bg+'fixture.js',b'bad'),('svg',bg+'fixture.svg',b'bad'),
+          ('nested',bg+'sub/fixture.png',png),('fake-png',bg+'fake.png',b'<html>'),
+          ('wrong-brand-hash',branding+'image-'+'0'*64+'.png',png),
+          ('malformed-json',state,b'{"logo":"https://invalid.example/"}\n'),
+          ('malformed-manifest',manifest,b'{"start_url":"https://invalid.example/"}\n')]:
+            theme_archive('badtheme.tgz',dirs+[(path,data)],1)
+            ok('reject Argon '+label)
+        dst=new/'theme-restore';dst.mkdir()
+        run(new,'jrccp_extract_restore "$R/argon.tgz" gzip "$R/theme-restore"')
+        assert (dst/bg/'fixture.PNG').read_bytes()==png and (dst/image).read_bytes()==png
+        assert not (dst/bg/'README.md').exists()
+        ok('old immutable README not extracted; media retained byte-identical')
+        inputs=[bg+'fixture.PNG',image,manifest,state]
+        listing='\n'.join('/'+p for p in inputs+[bg+'README.md','www/index.html','etc/init.d/boot'])
+        out=run(new,'printf "%s\n" "'+listing+'" | jrccp_filter_backup_list')
+        assert out.splitlines()==['/'+p for p in inputs],out
+        ok('source backup selection retains only exact Argon data paths')
+        # Archive is retained byte-identically; stale script kept until explicit operator evidence.
+        recovery=new/'etc/jrccp-retention/recovery'
+        (new/'etc/uci-defaults/10_disable_services').write_text('/etc/init.d/honk disable\nexit 0\n')
+        run(new,'jrccp_x86_stash_legacy_default "$R"')
+        assert not (new/'etc/uci-defaults/10_disable_services').exists()
+        digest=hashlib.sha256(valid_theme.read_bytes()).hexdigest()
+        run(new,'jrccp_x86_preserve_archive "$R" "$R/argon.tgz" gzip')
+        archive=recovery/f'restore-{digest}.tgz'
+        assert archive.exists() and hashlib.sha256(archive.read_bytes()).hexdigest()==digest
+        assert not valid_theme.exists()
+        stale=list(recovery.glob('legacy-default-*.txt'));assert len(stale)==1
+        ok('validated restore archive moved to protected retained recovery, stale script not live')
+        proof=new/'operator-proof'
+        proof.write_text('synthetic incomplete attestation\n')
+        run(new,'jrccp_x86_cleanup_verified "$R" "$R/operator-proof"',1)
+        assert stale[0].exists() and archive.exists()
+        ok('incomplete verification never cleans any rollback archive/stale script')
+        proof.write_text('\n'.join(['jrccp-p0-cleanup-v1',f'archive_sha256={digest}','config=verified','data=verified','dns=verified','services=verified','docker=verified','reboots=2'])+'\n')
+        (new/'etc/jrccp-retention/boot-state.v1').write_text('completed\n')
+        (new/'tmp/jrccp-boot-mode.v1').write_text('retained\n')
+        run(new,'jrccp_x86_cleanup_verified "$R" "$R/operator-proof"',1)
+        assert stale[0].exists()
+        ok('even synthetic complete operator proof requires second normal boot')
+        (new/'tmp/jrccp-boot-mode.v1').write_text('normal\n')
+        run(new,'jrccp_x86_cleanup_verified "$R" "$R/operator-proof"')
+        assert not stale[0].exists() and archive.exists() and len(list(recovery.glob('cleanup-audit-*.v1')))==1
+        assert hashlib.sha256(archive.read_bytes()).hexdigest()==digest
+        ok('explicit mock proof cleans only archived duplicate generated script, keeps rollback archive')
+        run(new,'jrccp_x86_verify_recovery_offload "$R"',1)
+        ok('next upgrade refuses unique prior recovery archive')
+        environment(new,{})
+        external=new/'mnt/data/rollback.tgz';external.write_bytes(archive.read_bytes())
+        (recovery/'offload.v1').write_text(f'{digest} /mnt/data/rollback.tgz\n')
+        run(new,'jrccp_x86_verify_recovery_offload "$R"')
+        ok('prior recovery archive verified byte-identical separate mounted volume')
+        external.write_bytes(b'corrupt')
+        run(new,'jrccp_x86_verify_recovery_offload "$R"',1)
+        ok('offload checksum mismatch refuses next upgrade')
+        run(new,'jrccp_x86_cleanup_offloaded_archive "$R" "$R/operator-proof"',1)
+        assert archive.exists() and external.exists()
+        ok('offload corruption forbids local duplicate cleanup')
+        external.write_bytes(archive.read_bytes())
+        run(new,'jrccp_x86_cleanup_offloaded_archive "$R" "$R/operator-proof"')
+        assert not archive.exists() and hashlib.sha256(external.read_bytes()).hexdigest()==digest
+        assert len(list(recovery.glob('offload-cleanup-*.v1')))==1
+        ok('explicit verified cleanup drops local archive duplicate only, external rollback preserved')
     print(f'TOTAL {count} synthetic helper cases PASS; no actual VM/upgrade/service run.')
 if __name__=='__main__': test()

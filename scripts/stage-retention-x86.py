@@ -52,8 +52,8 @@ s=once(s,'\tboot_run_hook preinit_mount_root\n','''\t# x86 hook 79_move_config f
 \t\treturn 1
 \tfi
 ''')
-s=once(s,'\t\t[ -f /sysupgrade.tgz ] && tar xzf /sysupgrade.tgz\n\t\t[ -f /tmp/sysupgrade.tar ] && tar xf /tmp/sysupgrade.tar','''\t\tif [ -f /sysupgrade.tgz ]; then tar xzf /sysupgrade.tgz || jrccp_core=0; fi
-\t\tif [ -f /tmp/sysupgrade.tar ]; then tar xf /tmp/sysupgrade.tar || jrccp_core=0; fi''')
+s=once(s,'\t\t[ -f /sysupgrade.tgz ] && tar xzf /sysupgrade.tgz\n\t\t[ -f /tmp/sysupgrade.tar ] && tar xf /tmp/sysupgrade.tar','''\t\tif [ -f /sysupgrade.tgz ]; then jrccp_extract_restore /sysupgrade.tgz gzip / || jrccp_core=0; fi
+\t\tif [ -f /tmp/sysupgrade.tar ]; then jrccp_extract_restore /tmp/sysupgrade.tar plain / || jrccp_core=0; fi''')
 s=once(s,'\t\tsync\n\t}\n}', '''\t\tsync
 \t}
 \tif [ "$jrccp_class" = archive ] && [ "$jrccp_core" != 1 ]; then
@@ -95,13 +95,17 @@ s=s[:a]+'''uci_apply_defaults() {
 \t\tfi
 \t\taction="$(jrccp_default_action "$file")"
 \t\tcase "$action" in
-\t\t\tparse|skip) applied="$applied $file";;
+\t\t\tparse) :;;
+\t\t\tskip) applied="$applied $file";;
 \t\t\trun) ( . "./$(basename "$file")" ) && applied="$applied $file" || failed=1;;
 \t\t\t*) failed=1;;
 \t\tesac
 \tdone
 \tif [ "$JRCCP_BOOT_MODE" = retained ]; then
 \t\tjrccp_x86_apply_plan "" x86-64-generic final || failed=1
+\t\tif [ "$failed" = 0 ] && [ -e /etc/uci-defaults/10_disable_services ]; then
+\t\t\tjrccp_x86_stash_legacy_default "" || failed=1
+\t\tfi
 \tfi
 \tuci commit || failed=1
 \tsync
@@ -129,6 +133,12 @@ s=once(s,'\tmount_root done\n','''\tmount_root done
 \tif [ "$(cat /etc/jrccp-retention/boot-state.v1 2>/dev/null)" = restore-rejected ]; then
 \t\techo "P0: rejected restore retained for local recovery"
 \t\treturn 1
+\tfi
+\t. /usr/libexec/jrccp-retention.sh
+\tif [ -e /sysupgrade.tgz ] || [ -e /tmp/sysupgrade.tar ]; then
+\t\t[ "$(cat /etc/jrccp-retention/boot-state.v1 2>/dev/null)" = completed ] || return 1
+\t\tjrccp_x86_preserve_archive "" /sysupgrade.tgz gzip || return 1
+\t\tjrccp_x86_preserve_archive "" /tmp/sysupgrade.tar plain || return 1
 \tfi
 ''')
 new[p]=s
@@ -189,6 +199,7 @@ s=once(s,'if [ -n "$CONF_RESTORE" ]; then\n','''if [ -n "$CONF_RESTORE" ]; then
 \t[ "$CONF_RESTORE" != "-" ] || { echo "P0: restore from a verified local archive file, not an unvalidated stream." >&2; exit 1; }
 \tjrccp_validate_archive "$CONF_RESTORE" gzip || { echo "P0: restore archive rejected." >&2; exit 1; }
 ''')
+s=once(s,'\t\ttar -C / -x${TAR_V}zf "$CONF_RESTORE"','\t\tjrccp_extract_restore "$CONF_RESTORE" gzip /')
 new[p]=s
 p=DOCKER;s=old[p]
 s=once(s,'boot() {\n\tuciadd\n','''boot() {

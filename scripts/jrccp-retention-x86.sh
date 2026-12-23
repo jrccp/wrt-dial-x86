@@ -83,9 +83,7 @@ jrccp_boot_finish() {
     jrccp_atomic "$r/etc/jrccp-retention/boot-state.v1" completed
 }
 
-jrccp_fresh_ok() {
-    [ "$(cat "$1/tmp/jrccp-boot-mode.v1" 2>/dev/null)" = fresh ]
-}
+
 
 jrccp_factory_only() {
     case "$1" in
@@ -214,38 +212,30 @@ jrccp_plan_service_intent() {
     done
 }
 
-jrccp_apply_negative_plan() {
-    local r="$1" board="$2" out plan svc state action
-    # Fresh rootfs overlay does not include this marker. Never reapply on the same interrupted boot.
-    # It is filtered from every future backup, so an actual fresh upgrade can apply again.
-    [ "$(cat "$r/etc/jrccp-retention/service-plan-applied.v1" 2>/dev/null)" != applied ] || return 0
-    plan="$(jrccp_plan_service_intent "$r" "$board")" || return 1
-    jrccp_atomic "$r/etc/jrccp-retention/last-service-plan.v1" "$plan" || return 1
-    # Apply only explicit positives for non-sensitive core links; disable protected pending/unknown.
-    # Never start services, and never auto-enable protected services before board-specific gates.
-    printf '%s\n' "$plan" | while read -r svc state action; do
-        jrccp_known_service "$svc" || exit 1
-        case "$action" in
-            disable|restricted-off|pending-verified-restore-off)
-                [ ! -x "$r/etc/init.d/$svc" ] || "$r/etc/init.d/$svc" disable >/dev/null 2>&1 || exit 1
-                ;;
-            restore-link)
-                [ ! -x "$r/etc/init.d/$svc" ] || "$r/etc/init.d/$svc" enable >/dev/null 2>&1 || exit 1
-                ;;
-        esac
-    done || return 1
-    jrccp_atomic "$r/etc/jrccp-retention/service-plan-applied.v1" applied
-}
+
 
 jrccp_filter_backup_list() {
     # Standard current-data backup: never export prior init scripts/start links/binaries or stale generated state.
     # Paths may be relative or absolute, filter at the file-selection stage before tar.
     awk '
+      function argon_leaf(p, b,n) {
+        if (p=="www/luci-static/argon/branding/current.json") return 1
+        if(p~/^www\/luci-static\/argon\/branding\/image-[0-9a-f]+\.(png|webmanifest)$/) {
+          b=p; sub(/^.*\/image-/,"",b); sub(/\.[^.]+$/,"",b); return length(b)==64
+        }
+        if(p~/^www\/luci-static\/argon\/background\/[^\/]+$/) {
+          b=tolower(p); return b~/\.(jpg|jpeg|png|gif|webp|mp4|webm)$/
+        }
+        return 0
+      }
       function normalized(p){sub(/^\//,"",p);return p}
       { p=normalized($0);
         if(p=="" || p=="." || p~/^\// || p~/(^|\/)\.\.(\/|$)/ || p~/[[:cntrl:]]/) {bad=1;next}
+        if(p=="www/luci-static/argon/background/README.md") next;
+        if(argon_leaf(p)) {print $0;next}
+        if(p~/^www\/luci-static\/argon\/(background|branding)(\/|$)/) {bad=1;next}
         if(p~/^(bin|sbin|lib|www|tmp|run|proc|sys|dev|overlay|rom)(\/|$)|^var\/(run|lock|tmp)(\/|$)|^usr\/(bin|sbin|lib|libexec)(\/|$)|^usr\/share\/(rpcd|ucode|luci)(\/|$)|^etc\/(uci-defaults|init\.d|rc\.d|board\.d|hotplug\.d|rc\.button)(\/|$)/) next;
-        if(p~/^etc\/jrccp-retention\/(service-intent\.v1|docker-data-intent\.v1|boot-state\.v1|last-service-plan\.v1|service-plan-applied\.v1|restore-rejected\.v1|quarantine(\/.*)?)$/)next;
+        if(p~/^etc\/jrccp-retention\/(service-intent\.v1|docker-data-intent\.v1|boot-state\.v1|last-service-plan\.v1|service-plan-applied\.v1|restore-rejected\.v1|recovery(\/.*)?|quarantine(\/.*)?)$/)next;
         print $0;
       } END{exit !!bad}'
 }
@@ -414,6 +404,7 @@ jrccp_x86_pre_upgrade() {
     export_bootdevice && export_partdevice diskdev 0 || { echo "P0: cannot identify prior boot disk." >&2; return 1; }
     mode="$(UPGRADE_OPT_SAVE_PARTITIONS=1 legacy_sdcard_upgrade_mode "$image" "$diskdev")" || return 1
     [ "$mode" = partitions ] || { echo "P0: partition geometry is not verified; upgrade refused." >&2; return 1; }
+    jrccp_x86_verify_recovery_offload "" || { echo "P0: retain independently verified copies of all prior restore archives before another upgrade." >&2; return 1; }
     if ! jrccp_x86_legacy_backend_ok ""; then
         echo "P0: legacy DAED is not a compatible backend of this target; migrate and validate DAE before upgrading." >&2; return 1
     fi
@@ -534,6 +525,16 @@ jrccp_validate_archive() (
     # Standard generated 10_disable_services is the sole exception and is parsed as data.
     # Duplicate *directories* are allowed by upstream tar construction; duplicate files are not.
     awk '
+      function argon_leaf(p, b,n) {
+        if (p=="www/luci-static/argon/branding/current.json") return 1
+        if(p~/^www\/luci-static\/argon\/branding\/image-[0-9a-f]+\.(png|webmanifest)$/) {
+          b=p; sub(/^.*\/image-/,"",b); sub(/\.[^.]+$/,"",b); return length(b)==64
+        }
+        if(p~/^www\/luci-static\/argon\/background\/[^\/]+$/) {
+          b=tolower(p); return b~/\.(jpg|jpeg|png|gif|webp|mp4|webm)$/
+        }
+        return 0
+      }
       NR==FNR {
         ty[++n]=substr($0,1,1); detail[n]=$0;
         if(ty[n]!="-" && ty[n]!="d") bad=1;
@@ -544,9 +545,15 @@ jrccp_validate_archive() (
         k=FNR; p=$0; while(sub(/^\.\//,"",p)){}
         sub(/\/+$/,"",p);
         if(p=="" || p=="." || p~/^\// || p~/(^|\/)\.\.?($|\/)/ || p~/[[:cntrl:]\\]/ || index(p,"?") || k>n) {bad=1;next}
-        if (p~/^(bin|sbin|lib|www|tmp|run|proc|sys|dev|overlay|rom)(\/|$)|^var\/(run|lock|tmp)(\/|$)|^usr\/(bin|sbin|lib|libexec)(\/|$)|^usr\/share\/(rpcd|ucode|luci)(\/|$)|^etc\/(init\.d|rc\.d|board\.d|hotplug\.d|rc\.button)(\/|$)/) bad=1;
+        if(p~/^www(\/|$)/) {
+          if(ty[k]=="d" && p~/^www(\/luci-static(\/argon(\/(background|branding))?)?)?$/) {if(substr(detail[k],4,1)!="x" || substr(detail[k],6,1)=="w" || substr(detail[k],9,1)=="w") bad=1;}
+          else if(ty[k]=="-" && p=="www/luci-static/argon/background/README.md") {}
+          else if(ty[k]=="-" && argon_leaf(p)) {if(substr(detail[k],4,1)!="-" || substr(detail[k],7,1)!="-" || substr(detail[k],10,1)!="-") bad=1;else print $0;}
+          else bad=1;
+        }
+        if (p~/^(bin|sbin|lib|tmp|run|proc|sys|dev|overlay|rom)(\/|$)|^var\/(run|lock|tmp)(\/|$)|^usr\/(bin|sbin|lib|libexec)(\/|$)|^usr\/share\/(rpcd|ucode|luci)(\/|$)|^etc\/(init\.d|rc\.d|board\.d|hotplug\.d|rc\.button)(\/|$)/) bad=1;
         if(p~/^etc\/uci-defaults(\/|$)/ && !(p=="etc/uci-defaults"&&ty[k]=="d") && !(p=="etc/uci-defaults/10_disable_services"&&ty[k]=="-")) bad=1;
-        if(p~/^etc\/jrccp-retention\/(boot-state\.v1|last-service-plan\.v1|service-plan-applied\.v1|quarantine)(\/|$)/) bad=1;
+        if(p~/^etc\/jrccp-retention\/(boot-state\.v1|last-service-plan\.v1|service-plan-applied\.v1|recovery|quarantine)(\/|$)/) bad=1;
         if(ty[k]!="d" && seen[p]++) bad=1;
         # Prevent parent/child collision even if tar extraction order differs.
         if(p in types && types[p]!=ty[k]) bad=1;
@@ -558,7 +565,10 @@ jrccp_validate_archive() (
             m=split(p,parts,"/"); q=parts[1]; for(i=2;i<=m;i++) { if((q in types) && types[q]!="d") bad=1; q=q "/" parts[i] }
         }
         exit !(n>0 && count==n && !bad && core==4)
-      }' "$d/types" "$d/names"
+      }' "$d/types" "$d/names" > "$d/media" || return 1
+    while IFS= read -r member; do
+        jrccp_argon_verify_member "$archive" "$format" "$member" || return 1
+    done < "$d/media"
 )
 
 
@@ -583,3 +593,131 @@ jrccp_x86_select_current_data() {
         printf '%s\n' "$full"
     done
 }
+
+# Access only archive members already proven to be single regular theme data files.
+jrccp_argon_member() {
+    case "$2" in gzip) tar xOzf "$1" "$3" 2>/dev/null;; plain) tar xOf "$1" "$3" 2>/dev/null;; *) return 1;; esac
+}
+jrccp_argon_hex() {
+    if command -v hexdump >/dev/null 2>&1; then hexdump -v -e '1/1 "%02x"'; else od -An -v -tx1 | tr -d ' \n'; fi
+}
+jrccp_argon_verify_member() {
+    local archive="$1" format="$2" member="$3" path kind name header content digest hash
+    path="$member"; while [ "${path#./}" != "$path" ]; do path="${path#./}"; done
+    name="${path##*/}"
+    case "$path" in
+       www/luci-static/argon/branding/current.json)
+          content="$(jrccp_argon_member "$archive" "$format" "$member" | head -c 1025)" || return 1
+          [ "${#content}" -le 1024 ] || return 1
+          printf '%s' "$content" | tr -d ' \t\r\n' | grep -Eq '^\{"favicon":"(image-[0-9a-f]{64}\.png)?","logo":"(image-[0-9a-f]{64}\.png)?"\}$'
+          return $?;;
+       www/luci-static/argon/branding/image-*.webmanifest)
+          content="$(jrccp_argon_member "$archive" "$format" "$member" | head -c 1025)" || return 1
+          [ "${#content}" -le 1024 ] || return 1
+          digest="${name%.webmanifest}"
+          printf '%s\n' "$content" | grep -Eq '^\{"name":"OpenWrt","display":"standalone","icons":\[\{"src":"'"$digest"'\.png","sizes":"[0-9]{2,4}x[0-9]{2,4}","type":"image/png"\}\]\}$'
+          return $?;;
+       www/luci-static/argon/branding/image-*.png)
+          hash="$(jrccp_argon_member "$archive" "$format" "$member" | sha256sum)" || return 1
+          digest="${name#image-}"; digest="${digest%.png}"
+          [ "${hash%% *}" = "$digest" ] || return 1;;
+    esac
+    kind="$(printf '%s' "${name##*.}" | tr 'A-Z' 'a-z')"
+    header="$(jrccp_argon_member "$archive" "$format" "$member" | head -c 16 | jrccp_argon_hex)" || return 1
+    case "$kind:$header" in
+      png:89504e470d0a1a0a0000000d49484452*) return 0;;
+      jpg:ffd8ff*|jpeg:ffd8ff*|gif:474946383761*|gif:474946383961*|webp:52494646????????57454250*|mp4:????????66747970*|webm:1a45dfa3*) return 0;;
+      *) return 1;;
+    esac
+}
+# Skip immutable upstream README from legacy archives; the rest are validated user data.
+jrccp_extract_restore() {
+    local archive="$1" format="$2" target="$3" exclusion rc=0
+    exclusion="$(mktemp /tmp/jrccp-exclude.XXXXXX)" || return 1
+    printf '%s\n' 'www/luci-static/argon/background/README.md' './www/luci-static/argon/background/README.md' > "$exclusion" || { rm -f "$exclusion";return 1; }
+    case "$format" in gzip) tar xzf "$archive" -C "$target" -X "$exclusion" || rc=1;; plain) tar xf "$archive" -C "$target" -X "$exclusion" || rc=1;; *) rc=1;; esac
+    rm -f "$exclusion"
+    return "$rc"
+}
+
+# Preserve the validated restore archive before ordinary boot completion; no old data is removed.
+# Never put rollback archives into future sysupgrade archives.
+jrccp_x86_preserve_archive() {
+    local r="$1" old="$2" format="$3" dir digest suffix target check
+    [ ! -e "$old" ] && [ ! -L "$old" ] && return 0
+    jrccp_validate_archive "$old" "$format" || return 1
+    dir="$r/etc/jrccp-retention/recovery"
+    [ ! -L "$dir" ] || return 1
+    umask 077
+    mkdir -p "$dir" || return 1
+    chmod 700 "$dir" || return 1
+    digest="$(sha256sum "$old")" || return 1; digest="${digest%% *}"
+    case "$format" in gzip) suffix=tgz;; plain) suffix=tar;; *) return 1;; esac
+    target="$dir/restore-$digest.$suffix"
+    if [ -e "$target" ] || [ -L "$target" ]; then
+        # Never overwrite an existing backup. Preserve the additional archive by a unique name.
+        target="$(mktemp "$dir/restore-$digest.$suffix.XXXXXX")" || return 1
+    fi
+    chmod 600 "$old" || return 1
+    mv -f "$old" "$target" || return 1
+    check="$(sha256sum "$target")" || return 1; check="${check%% *}"
+    [ "$check" = "$digest" ] || return 1
+    jrccp_atomic "$dir/latest-archive.v1" "${target##*/}" || return 1
+    sync
+}
+
+# Moves only the legacy autogenerated disabled-only script out of live uci-defaults.
+# Its copy is retained for explicit, audited cleanup; no stale executable stays in the live default path.
+jrccp_x86_stash_legacy_default() {
+    local r="$1" src dir digest dst
+    src="$r/etc/uci-defaults/10_disable_services"
+    [ -e "$src" ] || return 0
+    [ -f "$src" ] && [ ! -L "$src" ] || return 1
+    jrccp_parse_legacy "$src" >/dev/null || return 1
+    dir="$r/etc/jrccp-retention/recovery"
+    [ ! -L "$dir" ] || return 1
+    umask 077
+    mkdir -p "$dir" || return 1
+    chmod 700 "$dir" || return 1
+    digest="$(sha256sum "$src")" || return 1; digest="${digest%% *}"
+    dst="$dir/legacy-default-$digest.txt"
+    [ ! -e "$dst" ] && [ ! -L "$dst" ] || return 1
+    chmod 600 "$src" && mv "$src" "$dst" || return 1
+}
+
+# Explicit local operator command only, never called on boot or by an unattended CI.
+# An operator must first independently verify real data/config/DNS/services and two boots;
+# proof record is an operator attestation, not automated evidence of those tests.
+# Only removes a byte-identical generated stale script if its archived copy still exists.
+
+
+
+# A later upgrade would replace rootfs/overlay. Require byte-identical independent
+# copies of every retained recovery file, identified by explicit local attestation.
+# Never transfer or delete these files automatically.
+jrccp_x86_verify_recovery_offload() {
+    local r="$1" dir file records digest path display actual point
+    dir="$r/etc/jrccp-retention/recovery"
+    [ -d "$dir" ] || return 0
+    [ ! -L "$dir" ] || return 1
+    records="$dir/offload.v1"
+    for file in "$dir"/restore-*; do
+        [ -e "$file" ] || [ -L "$file" ] || continue
+        [ -f "$file" ] && [ ! -L "$file" ] || return 1
+        [ -f "$records" ] && [ ! -L "$records" ] || return 1
+        digest="$(sha256sum "$file")" || return 1; digest="${digest%% *}"
+        path="$(awk -v d="$digest" '$1==d&&NF==2{p=$2;n++} END{if(n==1) print p;else exit 1}' "$records")" || return 1
+        jrccp_x86_path_ok "$path" || return 1
+        [ -f "$r$path" ] && [ ! -L "$r$path" ] && [ "$(readlink -f "$r$path")" = "$r$path" ] || return 1
+        point="$(awk -v path="$path" '$5=="/"||$5=="/overlay"{baddev[$3]=1} $5!="/" && (path==$5||index(path,$5"/")==1)&&length($5)>n{n=length($5);m=$5;mid=$3;root=$4;for(i=6;i<=NF;i++)if($i=="-"){fs=$(i+1);dev=$(i+2);break}}END{if(n&&root=="/"&&!baddev[mid]&&dev!~/^\/dev\/loop/)print m,fs,dev;else exit 1}' "$r/proc/self/mountinfo")" || return 1
+        case "$point" in /mnt/*|/media/*) ;; *) return 1;; esac
+        case "$point" in *" ext4 /dev/"*|*" xfs /dev/"*|*" btrfs /dev/"*|*" f2fs /dev/"*) ;; *) return 1;; esac
+        actual="$(sha256sum "$r$path")" || return 1
+        [ "${actual%% *}" = "$digest" ] || return 1
+    done
+}
+
+
+# After independent offload and explicit runtime verification only, remove the local redundant archive.
+# Leave external backup intact, retain a small checksum audit, and never delete user configuration.
+

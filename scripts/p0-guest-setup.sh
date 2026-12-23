@@ -9,6 +9,18 @@ UUID=6f5b928a-39c7-4dd1-9b8c-896bd0eb1c11
 [ "$(cat /tmp/jrccp-boot-mode.v1)" = fresh ]
 [ "$(cat /etc/jrccp-retention/boot-state.v1)" = completed ]
 [ -f "$TRANS/candidate.img.gz" ]
+command -v stat >/dev/null
+[ "$(readlink -f "$(command -v stat)")" = /bin/busybox ]
+free -k
+printf 'stat-proof\n' >/tmp/p0-stat
+chmod 600 /tmp/p0-stat
+ln -s /tmp/p0-stat /tmp/p0-stat-link
+[ "$(stat -Lc '%a:%s' /tmp/p0-stat-link)" = '600:11' ]
+[ "$(busybox stat -Lc '%a:%s' /tmp/p0-stat-link)" = '600:11' ]
+[ "$(stat -c '%a:%s' /tmp/p0-stat)" = '600:11' ]
+case "$(stat -c %Y /tmp/p0-stat)" in ''|*[!0-9]*) exit 1;; esac
+! stat /tmp/p0-stat-never-present >/dev/null 2>&1
+rm -f /tmp/p0-stat-link /tmp/p0-stat
 (cd "$TRANS" && sha256sum -c candidate.sha256)
 cp "$TRANS/candidate.img.gz" "$IMG"
 mkdir -p "$DATA"
@@ -155,6 +167,19 @@ done
 /etc/init.d/dockerd enabled
 jrccp_x86_capture_docker_data "" >/dev/null
 
+# Actual pinned Argon user data and immutable stock README distinction.
+mkdir -p /www/luci-static/argon/background /www/luci-static/argon/branding
+printf '%s' "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAF0lEQVR4nGP4z8BAEiJN9aiGUQ1DSgMAkPn/Afnh+ngAAAAASUVORK5CYII=" | base64 -d >/www/luci-static/argon/background/p0-fixture.png
+brand_hash="$(sha256sum /www/luci-static/argon/background/p0-fixture.png)"
+brand_hash="${brand_hash%% *}"
+cp /www/luci-static/argon/background/p0-fixture.png "/www/luci-static/argon/branding/image-$brand_hash.png"
+printf '{"name":"OpenWrt","display":"standalone","icons":[{"src":"image-%s.png","sizes":"16x16","type":"image/png"}]}\n' "$brand_hash" >"/www/luci-static/argon/branding/image-$brand_hash.webmanifest"
+printf '{"favicon":"image-%s.png","logo":""}\n' "$brand_hash" >/www/luci-static/argon/branding/current.json
+chmod 644 /www/luci-static/argon/background/p0-fixture.png /www/luci-static/argon/branding/*
+uci set dhcp.@dnsmasq[0].noresolv=1
+uci -q delete dhcp.@dnsmasq[0].server || :
+uci add_list dhcp.@dnsmasq[0].server=127.0.0.1#1856
+uci commit dhcp
 # Actual standard config archive and future manifest coverage.
 sysupgrade -l > /tmp/p0-list.txt
 sysupgrade -b /tmp/p0-backup.tgz
@@ -164,17 +189,23 @@ for p in etc/config/network etc/config/firewall etc/config/dhcp etc/config/syste
          etc/dae/config.dae etc/dae/subscriptions/p0-fixture.sub \
          etc/daed/p0-legacy-sentinel etc/honk/config.dae etc/honk/data/p0-state \
          etc/adguardhome/adguardhome.yaml \
-         etc/jrccp-retention/service-intent.v1 etc/jrccp-retention/docker-data-intent.v1; do
+         etc/jrccp-retention/service-intent.v1 etc/jrccp-retention/docker-data-intent.v1 \
+         www/luci-static/argon/background/p0-fixture.png www/luci-static/argon/branding/current.json \
+         "www/luci-static/argon/branding/image-$brand_hash.png" "www/luci-static/argon/branding/image-$brand_hash.webmanifest"; do
     sed -e 's,^\./,,' -e 's,^/,,' /tmp/p0-archive-list.txt | grep -Fx "$p" >/dev/null
 done
 ! grep -Eq '(^|/)etc/(rc.d|init.d)/' /tmp/p0-archive-list.txt
+! grep -Fxq 'www/luci-static/argon/background/README.md' /tmp/p0-archive-list.txt
 # The preceding grep must not accept recursive backup of Docker volumes.
 ! grep -q 'mnt/p0-data/docker/volumes' /tmp/p0-archive-list.txt
 # Hash actual retained files as evidence. Old backend UI config text retained;
 # daemon settings/other UCI semantic assertions checked after restart.
 sha256sum /etc/dae/config.dae /etc/dae/subscriptions/p0-fixture.sub \
     /etc/daed/p0-legacy-sentinel /etc/honk/config.dae /etc/honk/data/p0-state \
-    /etc/adguardhome/adguardhome.yaml > "$DATA/retained-data.sha256"
+    /etc/adguardhome/adguardhome.yaml \
+    /www/luci-static/argon/background/p0-fixture.png /www/luci-static/argon/branding/current.json \
+    "/www/luci-static/argon/branding/image-$brand_hash.png" "/www/luci-static/argon/branding/image-$brand_hash.webmanifest" \
+    > "$DATA/retained-data.sha256"
 printf 'configured-before-upgrade\n' > "$DATA/p0-setup-complete"
 sysupgrade -T "$IMG"
 sync
