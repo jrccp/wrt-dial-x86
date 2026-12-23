@@ -17,7 +17,7 @@ probe_theme() {
     grep -Fq 'build by jrccp' /tmp/jrccp-luci.html
     grep -Fq "/luci-static/$theme" /tmp/jrccp-luci.html
     grep -qi 'luci_password' /tmp/jrccp-luci.html
-    ! grep -Fiq 'unhandled exception' /tmp/jrccp-luci.html
+    if grep -Fiq 'unhandled exception' /tmp/jrccp-luci.html; then echo 'LuCI runtime exception'; return 1; fi
     echo "Rendered LuCI login: $theme"
 }
 for theme in argon vantage bootstrap argon; do probe_theme "$theme"; done
@@ -55,10 +55,10 @@ policy_show() {
 a="$(policy_show 'wan jrccp_md_w2 wan_wifi')"
 printf '%s\n' "$a" | grep -F -- '--probability 0.5'
 printf '%s\n' "$a" | grep -F 'wan 1 1'
-! printf '%s\n' "$a" | grep -F 'wan_wifi 1 '
+if printf '%s\n' "$a" | grep -F 'wan_wifi 1 '; then echo 'WiFi wrongly included'; exit 1; fi
 b="$(policy_show 'wan_wifi')"
 printf '%s\n' "$b" | grep -F 'wan_wifi 1 1'
-! printf '%s\n' "$b" | grep -F -- '--probability'
+if printf '%s\n' "$b" | grep -F -- '--probability'; then echo 'Unexpected probabilistic rule'; exit 1; fi
 c="$(policy_show '')"
 printf '%s\n' "$c" | grep -F 'default'
 echo 'MWAN3 IPv4/IPv6 nft compatibility, connection marks, weighted paths and WiFi-only failover PASS.'
@@ -72,7 +72,8 @@ for config in network firewall dhcp system; do grep -Eq "^/?etc/config/$config$"
 sysupgrade --create-backup /tmp/stock-synthetic-backup.tar.gz
 tar -tzf /tmp/stock-synthetic-backup.tar.gz > /tmp/stock-backup-members
 for config in network firewall dhcp system; do grep -Eq "^/?etc/config/$config$" /tmp/stock-backup-members; done
-! grep -Eq '^/?(bin|sbin|lib/modules|usr/bin|usr/libexec)/' /tmp/stock-backup-members
-tar -xOzf /tmp/stock-synthetic-backup.tar.gz etc/config/system | grep -Fq jrccp-stock-fixture
-rm -f /tmp/stock-synthetic-backup.tar.gz /tmp/stock-backup-list /tmp/stock-backup-members
+if grep -Eq '^/?(bin|sbin|lib/modules|usr/bin|usr/libexec)/' /tmp/stock-backup-members; then echo 'Unexpected system program in native backup'; exit 1; fi
+tar -xOzf /tmp/stock-synthetic-backup.tar.gz etc/config/system > /tmp/stock-system-content
+grep -Fq jrccp-stock-fixture /tmp/stock-system-content
+rm -f /tmp/stock-synthetic-backup.tar.gz /tmp/stock-backup-list /tmp/stock-backup-members /tmp/stock-system-content
 echo 'Native sysupgrade backup includes synthetic core UCI; exact retained reboot pending.'
