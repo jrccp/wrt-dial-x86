@@ -83,6 +83,8 @@ cd "$root"
 python3 scripts/stage-packages.py
 python3 scripts/stage-ui-multiwan.py
 python3 scripts/stage-geodata.py
+python3 scripts/test_retention_x86.py
+python3 scripts/stage-retention-x86.py upstream
 cd upstream
 make defconfig
 python3 - <<'PY'

@@ -2,7 +2,7 @@ name: x86_64 complete BIOS GPT sysupgrade
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, 'build/x86-p0-retention-20261223']
     paths: ['.github/workflows/build-x86.yml', 'scripts/**', 'x86.config', 'feeds.lock']
 concurrency:
   group: x86-build-${{ github.ref }}
@@ -20,7 +20,7 @@ jobs:
           set -Eeuo pipefail
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential clang llvm lld flex g++-multilib gcc-multilib bison gawk gettext git libncurses-dev libssl-dev libelf-dev libyaml-dev python3 python3-pexpect zlib1g-dev rsync swig unzip file wget curl libtool autoconf automake autopoint texinfo xxd zstd libzstd-dev libdeflate-dev pkgconf dwarves qemu-system-x86 qemu-utils gdisk nodejs dosfstools mtools libfuse3-dev liblzma-dev
+          sudo apt-get install -y --no-install-recommends build-essential clang llvm lld flex g++-multilib gcc-multilib bison gawk gettext git libncurses-dev libssl-dev libelf-dev libyaml-dev python3 python3-pexpect zlib1g-dev rsync swig unzip file wget curl libtool autoconf automake autopoint texinfo xxd zstd libzstd-dev libdeflate-dev pkgconf dwarves qemu-system-x86 qemu-utils gdisk nodejs dosfstools mtools e2fsprogs libfuse3-dev liblzma-dev
           df -h /
           command -v sgdisk node qemu-system-x86_64
       - name: Fetch pinned inputs and validate exact build configuration
@@ -139,6 +139,8 @@ jobs:
                       vm.terminate(force=True)
               print(f'{kind}: actual BIOS boot, VirtIO storage/network driver, installed manifest, signing public key and BTF PASS',flush=True)
           PY
+          # P0 must exercise the exact image through an actual retained sysupgrade and two boots.
+          python3 scripts/retention-vm.py "${files[0]}" audit | tee audit/P0-RETENTION.txt
           rm audit/audit.raw
           mkdir release
           cp "${files[0]}" release/jrccp-x86-64-6.18.70-gpt-squashfs-sysupgrade.img.gz
@@ -152,6 +154,7 @@ jobs:
             audit/*.txt
             audit/qemu.log
             audit/virtio-*.log
+            audit/p0-*.log
             ax211-inputs.sha256
             download.log
             compile.log
