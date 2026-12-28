@@ -7,7 +7,7 @@ for name in clang llc llvm-dis opt llvm-strip ld.lld llvm-ar llvm-nm; do
   test -x "$prefix/bin/$name"
   test "$(command -v "$name")" = "$prefix/bin/$name"
   "$name" --version | head -n 1
- done
+done
 major=$(clang --target=bpfel -dM -E - </dev/null | awk '$2=="__clang_major__"{print $3}')
 test "$major" = 18
 tmp=$(mktemp -d)
@@ -32,11 +32,16 @@ qstrip = $(strip $(subst ",,$(1)))
 include include/bpf.mk
 .PHONY: all
 all:
-	@test "$(CLANG)" = /usr/lib/llvm-18/bin/clang
-	@test "$(LLVM_LLC)" = /usr/lib/llvm-18/bin/llc
-	@test "$(LLVM_DIS)" = /usr/lib/llvm-18/bin/llvm-dis
-	@test "$(LLVM_OPT)" = /usr/lib/llvm-18/bin/opt
-	@test "$(LLVM_STRIP)" = /usr/lib/llvm-18/bin/llvm-strip
+	@printf 'CLANG=%s\n' '$(CLANG)'
+	@test -x "$(CLANG)" && test "$(CLANG)" -ef /usr/lib/llvm-18/bin/clang
+	@printf 'LLVM_LLC=%s\n' '$(LLVM_LLC)'
+	@test -x "$(LLVM_LLC)" && test "$(LLVM_LLC)" -ef /usr/lib/llvm-18/bin/llc
+	@printf 'LLVM_DIS=%s\n' '$(LLVM_DIS)'
+	@test -x "$(LLVM_DIS)" && test "$(LLVM_DIS)" -ef /usr/lib/llvm-18/bin/llvm-dis
+	@printf 'LLVM_OPT=%s\n' '$(LLVM_OPT)'
+	@test -x "$(LLVM_OPT)" && test "$(LLVM_OPT)" -ef /usr/lib/llvm-18/bin/opt
+	@printf 'LLVM_STRIP=%s\n' '$(LLVM_STRIP)'
+	@test -x "$(LLVM_STRIP)" && test "$(LLVM_STRIP)" -ef /usr/lib/llvm-18/bin/llvm-strip
 	@printf 'Upstream bpf.mk actually selects %s; target=%s; major=%s\n' '$(CLANG)' '$(BPF_TARGET)' '$(CLANG_VER)'
 MK
   make -f "$tmp/bpf-preflight.mk" all
