@@ -80,6 +80,7 @@ python3 scripts/stage-ui-multiwan.py
 python3 scripts/stage-geodata.py
 cd upstream
 make defconfig
+bash ../scripts/check-bpf-toolchain.sh --defconfig
 python3 - <<'PY'
 from pathlib import Path
 import re
