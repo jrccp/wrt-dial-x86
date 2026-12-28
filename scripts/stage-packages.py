@@ -61,15 +61,12 @@ $(eval $(call BuildPackage,%s))
        '\n'.join('\t$(INSTALL_DIR) $(1)/'+str(Path(d).parent)+'\n\t$(INSTALL_'+t+') ./'+s+' $(1)/'+d for s,d,t in installs),name))
     return p
 bpf='@TARGET_x86_64 +ca-bundle +kmod-veth +kmod-sched-core +kmod-sched-bpf +v2ray-geoip +v2ray-geosite +flock +ip-full'
-dae=package('dae','2.1.3','DAE official stable x86_64','AGPL-3.0-only',bpf,[
-    ('dae','usr/bin/dae','BIN'),('LICENSE','usr/share/licenses/dae/LICENSE','DATA'),
-    ('files/dae.init','etc/init.d/dae','BIN'),('files/dae.config','etc/config/dae','CONF'),
-    ('example.dae','etc/dae/example.dae','DATA')])
-clone_dir(daede/'dae/files',dae/'files')
-member(assets/'dae.tar.xz',{'dae','dae-linux-x86_64'},dae/'dae',0o755)
-shutil.copyfile(assets/'dae.LICENSE',dae/'LICENSE')
-shutil.copyfile(assets/'dae.example',dae/'example.dae')
-h=package('honk','0.1.0_beta7','Honk official musl stock-full x86_64','GPL-3.0-only',
+# Compile maintained DAE and Daed from their pinned source archives.
+for name in ('dae','daed'):
+    clone_dir(daede/name,dst/name)
+    m=dst/name/'Makefile'
+    edit(m,'+ca-bundle +kmod-sched-core','+flock +ip-full +ca-bundle +kmod-sched-core')
+h=package('honk','0.1.0_beta8','Honk official musl stock-full x86_64','GPL-3.0-only',
     bpf+' +kmod-nft-core +kmod-nft-queue +kmod-nfnetlink-queue +kmod-nf-conntrack',[
     ('honk-core','usr/bin/honk-core','BIN'),('LICENSE','usr/share/licenses/honk/LICENSE','DATA'),
     ('files/honk.init','etc/init.d/honk','BIN'),('files/honk.config','etc/config/honk','CONF'),
@@ -79,7 +76,7 @@ member(assets/'honk.tar.gz',{'honk-core'},h/'honk-core',0o755)
 shutil.copyfile(assets/'honk.LICENSE',h/'LICENSE')
 (h/'keep').write_text('/etc/honk/data/\n')
 edit(h/'files/honk.config',"config honk 'config'\n","config honk 'config'\n\toption enabled '0'\n")
-agh=package('adguardhome','1.0.2','Official AdGuard Home x86_64','GPL-3.0-only','@TARGET_x86_64 +ca-bundle',[
+agh=package('adguardhome','1.0.3','Official AdGuard Home x86_64','GPL-3.0-only','@TARGET_x86_64 +ca-bundle',[
     ('AdGuardHome','usr/bin/AdGuardHome','BIN'),('LICENSE.txt','usr/share/licenses/adguardhome/LICENSE.txt','DATA'),
     ('files/adguardhome.init','etc/init.d/adguardhome','BIN'),('files/adguardhome.conf','etc/config/adguardhome','CONF'),
     ('files/adguardhome.sysctl','etc/sysctl.d/50-adguardhome.conf','DATA'),
@@ -92,23 +89,33 @@ fwfiles=['iwlwifi-so-a0-gf-a0-89.ucode','iwlwifi-so-a0-gf-a0.pnvm','LICENCE.iwlw
 f=package('jrccp-ax211-firmware','2026.12.14','Intel AX211 SO 89 and matched PNVM','Intel-redistributable','@TARGET_x86_64',[
     (p,'lib/firmware/'+p,'DATA') for p in fwfiles[:2]]+[(fwfiles[2],'usr/share/licenses/jrccp-ax211-firmware/'+fwfiles[2],'DATA')])
 for p in fwfiles: shutil.copyfile(assets/p,f/p)
-for p in [dae/'dae',h/'honk-core',agh/'AdGuardHome']:
+for p in [h/'honk-core',agh/'AdGuardHome']:
     out=subprocess.check_output(['readelf','-h',p],text=True)
     assert 'Advanced Micro Devices X86-64' in out,(p,out)
 assert "option enabled '0'" in (agh/'files/adguardhome.conf').read_text()
-assert "option enabled '0'" in (dae/'files/dae.config').read_text()
-for name,prog in [('dae','dae'),('honk','honk-core')]:
+assert "option enabled '0'" in (dst/'dae/files/dae.config').read_text()
+for name,prog in [('dae','dae'),('daed','daed-guard'),('honk','honk-core')]:
     p=dst/name/f'files/{name}.init'
     edit(p,f'PROG="/usr/bin/{prog}"',f'PROG="/usr/bin/{prog}"\nFLOCK="/usr/bin/util-linux-flock"\nPROXY_LOCK="/var/lock/jrccp-proxy-core.lock"')
     edit(p,'procd_set_param command "$PROG"', 'mkdir -p /var/lock\n\tprocd_set_param command "$FLOCK" -n -F "$PROXY_LOCK" "$PROG"')
     if name=='honk':
         edit(p,'want="$PROG\n--config','want="$FLOCK\n-n\n-F\n$PROXY_LOCK\n$PROG\n--config')
-    else:
+    elif name=='dae':
         edit(p,'stop_service() {','''stop_service() {
 \t# Hold the same lock during shared namespace cleanup.
 \tmkdir -p /var/lock
 \texec 9>"$PROXY_LOCK"
 \t"$FLOCK" -n 9 || return 0''')
+    # The shared lifetime flock serializes even racing procd launches.
+    others={'dae':'daed daed-guard honk-core','daed':'dae honk-core','honk':'dae daed daed-guard'}[name]
+    edit(p,'start_service() {',f'''start_service() {{
+	if pidof {others} >/dev/null 2>&1; then
+		logger -t {name} "JRCCP: another proxy engine is active"
+		return 1
+	fi
+	# Reject ambiguous manual starts while another engine owns the lock.
+	mkdir -p /var/lock
+	"$FLOCK" -n "$PROXY_LOCK" true || return 1''')
     subprocess.run(['sh','-n',p],check=True)
 for n in ('luci-app-honk','luci-lib-daeuniverse'):
     clone_dir(honk/n,dst/n)
@@ -118,8 +125,6 @@ for n in ('luci-app-honk','luci-lib-daeuniverse'):
         edit(p,'include $(TOPDIR)/rules.mk','include $(TOPDIR)/rules.mk\n\nPKG_VERSION:=20261125\nPKG_RELEASE:=1')
 a=dst/'luci-app-daede'
 clone_dir(daede/'luci-app-daede',a)
-(dst/'daed/files').mkdir(parents=True)
-shutil.copyfile(daede/'daed/files/daed.config',dst/'daed/files/daed.config')
 edit(a/'root/etc/config/daede',"option active_backend 'daed'","option active_backend 'dae'")
 p=a/'root/etc/uci-defaults/90-luci-app-daede-init'
 s=p.read_text();s=s.replace('\n\trm -f /etc/config/daed_luci\n','\n\t# Keep the original legacy configuration for rollback.\n',1)
@@ -141,5 +146,13 @@ for sec in d.values():
     files.pop('/sbin/ip netns del daens',None)
 acl.write_text(json.dumps(d,ensure_ascii=False,indent=2)+'\n')
 p=root/'include/rootfs.mk'
-edit(p,'if ! echo " $(3) " | grep -q','if ! echo " $(3) dae honk adguardhome dockerd " | grep -q')
+edit(p,'if ! echo " $(3) " | grep -q','if ! echo " $(3) dae daed honk adguardhome dockerd appfilter " | grep -q')
 print('Staged three official binaries, AX211 firmware, maintained LuCI and fail-closed proxy arbitration.')
+
+for srcname,destname in [('oaf','oaf'),('open-app-filter','appfilter'),('luci-app-oaf','luci-app-oaf')]:
+    clone_dir(Path('sources/oaf')/srcname,dst/destname)
+p=dst/'appfilter/files/appfilter.init'
+a=p.read_text()
+assert a.count("option enable 1")==2 and a.count("option enable '1'")==2
+p.write_text(a.replace("option enable 1","option enable 0").replace("option enable '1'","option enable '0'"))
+subprocess.run(['sh','-n',p],check=True)

@@ -6,7 +6,7 @@ from stock_boot_readiness import run_script, wait_ready
 img=pathlib.Path(sys.argv[1])
 out=pathlib.Path(sys.argv[2]);out.mkdir(exist_ok=True)
 # x86/64 provides VirtIO in the kernel itself. Require built-ins in the compiled kernel.
-configs=list(pathlib.Path('upstream/build_dir').glob('target-*/linux-x86_64/linux-6.18.70/.config'))
+configs=list(pathlib.Path('upstream/build_dir').glob('target-*/linux-x86_64/linux-6.18.68/.config'))
 assert len(configs)==1,configs
 kernel_config=set(configs[0].read_text().splitlines())
 for driver in ('VIRTIO_PCI','VIRTIO_NET','VIRTIO_BLK','SCSI_VIRTIO'):
@@ -54,14 +54,18 @@ with (out/'qemu.log').open('w',encoding='utf8') as log:
         wait_ready(vm, 'BIOS')
         root=pathlib.Path('upstream/package/jrccp')
         lines=[
-            'test "$(uname -r)" = 6.18.70',
+            'test "$(uname -r)" = 6.18.68',
             'test -s /sys/kernel/btf/vmlinux',
             'test -x /www/cgi-bin/luci',
             'test -x /etc/init.d/dockerd',
             'test -x /usr/lib/docker/cli-plugins/docker-compose',
             'test -x /usr/bin/util-linux-flock',
-            '! pidof dae honk-core AdGuardHome dockerd >/dev/null',
+            '! pidof dae daed daed-guard honk-core AdGuardHome dockerd oafd >/dev/null',
             'test "$(uci -q get dae.config.enabled)" = 0',
+            'test "$(uci -q get daed.config.enabled)" = 0',
+            'test -x /usr/bin/dae && test -x /usr/bin/daed && test -x /usr/bin/daed-guard',
+            'test -x /usr/bin/oafd && test -x /etc/init.d/appfilter && ! /etc/init.d/appfilter enabled',
+            'test -s /etc/fwxd/feature.bin',
             'test "$(uci -q get honk.config.enabled)" = 0',
             'test "$(uci -q get adguardhome.config.enabled)" = 0',
             'test "$(uci -q get daede.config.active_backend)" = dae',
@@ -91,7 +95,7 @@ with (out/'qemu.log').open('w',encoding='utf8') as log:
             'find /usr -name "base.zh*.lmo" | grep -q .',
             '! uci -q show network | grep -F jrccp_md',
         ]
-        for src,dst in [('dae/dae','usr/bin/dae'),('honk/honk-core','usr/bin/honk-core'),('adguardhome/AdGuardHome','usr/bin/AdGuardHome'),
+        for src,dst in [('honk/honk-core','usr/bin/honk-core'),('adguardhome/AdGuardHome','usr/bin/AdGuardHome'),
                         *[(f'jrccp-ax211-firmware/{n}',f'lib/firmware/{n}') for n in ('iwlwifi-so-a0-gf-a0-89.ucode','iwlwifi-so-a0-gf-a0.pnvm')]]:
             with (root/src).open('rb') as file:
                 digest=hashlib.file_digest(file,'sha256').hexdigest()

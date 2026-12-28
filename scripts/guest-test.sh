@@ -37,7 +37,7 @@ refusals() {
     logread > /tmp/jrccp-mwan-log
     awk -v guard="$guard" 'index($0,guard){n++} END{print n+0}' /tmp/jrccp-mwan-log
 }
-for proxy in dae honk; do
+for proxy in dae daed honk; do
     before=$(refusals)
     uci set "$proxy.config.enabled=1"
     test "$(uci get "$proxy.config.enabled")" = 1

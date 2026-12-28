@@ -2,7 +2,7 @@ name: x86_64 complete BIOS GPT sysupgrade
 on:
   workflow_dispatch:
   push:
-    branches: [main, 'build/x86-stock-retain-r15-20261223']
+    branches: ['build/x86-native-20261228']
     paths: ['.github/workflows/build-x86.yml', 'scripts/**', 'x86.config', 'feeds.lock', 'security-source.lock.json']
 concurrency:
   group: x86-build-${{ github.ref }}
@@ -45,13 +45,13 @@ jobs:
           files=(upstream/bin/targets/x86/64/*generic-squashfs-combined-efi.img.gz)
           test "${#files[@]}" -eq 1
           mkdir candidate
-          cp "${files[0]}" candidate/NOT-FOR-FLASH-x86-6.18.70.img.gz
+          cp "${files[0]}" candidate/NOT-FOR-FLASH-x86-6.18.68.img.gz
           (cd candidate && sha256sum -- *.img.gz > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
           printf '%s\n' 'INTERNAL DIAGNOSTIC ONLY. Exact-image security package and runtime verification pending.' > candidate/NOT-FOR-FLASH.txt
       - name: Upload exact internal candidate regardless of subsequent audit
         uses: actions/upload-artifact@v4
         with:
-          name: x86-r18-security-NOT-FOR-FLASH
+          name: x86-native-6.18.68-NOT-FOR-FLASH
           path: candidate/
           if-no-files-found: error
           retention-days: 7
@@ -81,18 +81,18 @@ jobs:
           wc -l ../audit/IMAGE-PACKAGES.txt
           # Public key only; the signing key stays confined to this build runner.
           sha256sum "$root/etc/apk/keys/public-key.pem" | awk '{print $1}' > ../audit/IMAGE-APK-PUBLIC-KEY-SHA256.txt
-          for pkg in luci ppp-mod-pppoe dae luci-app-daede honk luci-app-honk adguardhome docker dockerd docker-compose luci-app-dockerman curl iwlwifi-firmware-ax210 jrccp-ax211-firmware kmod-iwlwifi luci-theme-bootstrap luci-theme-argon luci-i18n-argon-config-zh-cn luci-theme-vantage luci-i18n-vantage-theme-zh-cn luci-app-vantage luci-i18n-vantage-zh-cn mwan3 luci-app-mwan3 luci-i18n-mwan3-zh-cn iptables-nft ip6tables-nft xtables-nft luci-app-jrccp-multidial kmod-macvlan kmod-veth; do
+          for pkg in luci ppp-mod-pppoe dae daed luci-app-daede honk luci-app-honk adguardhome appfilter kmod-oaf luci-app-oaf docker dockerd docker-compose luci-app-dockerman curl iwlwifi-firmware-ax210 jrccp-ax211-firmware kmod-iwlwifi luci-theme-bootstrap luci-theme-argon luci-i18n-argon-config-zh-cn luci-theme-vantage luci-i18n-vantage-theme-zh-cn luci-app-vantage luci-i18n-vantage-zh-cn mwan3 luci-app-mwan3 luci-i18n-mwan3-zh-cn iptables-nft ip6tables-nft xtables-nft luci-app-jrccp-multidial kmod-macvlan kmod-veth; do
             awk -v p="$pkg" '$1==p{f=1}END{exit !f}' ../audit/IMAGE-PACKAGES.txt || { echo "Missing installed package: $pkg"; exit 1; }
           done
-          if grep -E '^(daed|xtables-legacy|iptables-zz-legacy|ip6tables-zz-legacy|luci-app-argon-config|luci-app-vantage-updater) ' ../audit/IMAGE-PACKAGES.txt; then echo 'Forbidden conflicting package installed'; exit 1; fi
-          for spec in 'dae 2.1.3-r1' 'luci-app-daede 1.18.0-r1' 'honk 0.1.0_beta7-r1' 'adguardhome 1.0.2-r1' 'jrccp-ax211-firmware 2026.12.14-r1' 'dnsmasq-full 2.93-r28' 'procd 2026.12.14~e9c33ebe-r1' 'iwinfo 2026.12.16~fddb8642-r1' 'libustream-openssl20201210 2026.12.16~56be6cb4-r1' 'ca-bundle 20261130-r1' 'ca-certificates 20261130-r1' 'hostapd-common 2026.12.03~96e58eab-r5' 'busybox 1.38.0-r8' 'dropbear 2026.95-r2' 'odhcpd-ipv6only 2026.12.06~2ff11d6b-r1' 'uclient-fetch 2026.12.14~33d346a8-r2'; do
+          if grep -E '^(xtables-legacy|iptables-zz-legacy|ip6tables-zz-legacy|luci-app-argon-config|luci-app-vantage-updater) ' ../audit/IMAGE-PACKAGES.txt; then echo 'Forbidden conflicting package installed'; exit 1; fi
+          for spec in 'dae 2026.12.27-r1' 'daed 2026.12.27-r1' 'luci-app-daede 1.18.0-r1' 'honk 0.1.0_beta8-r1' 'adguardhome 1.0.3-r1' 'appfilter 7.0.2-r1' 'docker 29.6.1-r1' 'dockerd 29.6.1-r1' 'docker-compose 5.8.1-r1' 'jrccp-ax211-firmware 2026.12.14-r1'; do
             grep -Fx "$spec" ../audit/IMAGE-PACKAGES.txt || { echo "Missing pinned version: $spec"; exit 1; }
           done
           grep -E '^(luci-(base|theme|app-vantage)|mwan3|luci-app-jrccp-multidial) ' ../audit/IMAGE-PACKAGES.txt | tee ../audit/LUCI-MULTIWAN-VERSIONS.txt
           git -C feeds/luci rev-parse HEAD | tee ../audit/LUCI-SOURCE.txt
           abi="$(awk '$1=="kernel"{print $2}' ../audit/IMAGE-PACKAGES.txt)"
           test -n "$abi"
-          [[ "$abi" == 6.18.70~* ]]
+          [[ "$abi" == 6.18.68~* ]]
           printf '%s\n' "$abi" > ../audit/KERNEL-ABI.txt
           mapfile -d '' -t modules < <(find bin -type f -name 'kmod-*.apk' -print0)
           test "${#modules[@]}" -gt 0
@@ -106,7 +106,7 @@ jobs:
           rm ../audit/current-apk-meta.txt
           find bin -type f -name '*.apk' -print0 | xargs -0 -r -n1 "$apk" --keys-dir "$root/etc/apk/keys" --no-network verify > ../audit/APK-VERIFY.txt
           test -s ../audit/APK-VERIFY.txt
-          vmlinux=(build_dir/target-*/linux-x86_64/linux-6.18.70/vmlinux)
+          vmlinux=(build_dir/target-*/linux-x86_64/linux-6.18.68/vmlinux)
           test "${#vmlinux[@]}" -eq 1
           readelf -SW "${vmlinux[0]}" > ../audit/ELF-SECTIONS.txt
           grep -Eq '[[:space:]]\.BTF[[:space:]]' ../audit/ELF-SECTIONS.txt
@@ -143,7 +143,7 @@ jobs:
                       vm.expect(r'root@[^:]*:[^\r\n]*#\s*')
                       wait_ready(vm, 'VIRTIO_' + kind)
                       checks=[
-                          'test "$(uname -r)" = 6.18.70',
+                          'test "$(uname -r)" = 6.18.68',
                           'test -s /sys/kernel/btf/vmlinux',
                           f'test "$(cat /sys/class/block/{disk}/{disk}1/size)" = 65536',
                           f'test "$(cat /sys/class/block/{disk}/{disk}2/size)" = 8388608',

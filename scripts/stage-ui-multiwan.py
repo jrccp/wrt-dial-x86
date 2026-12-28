@@ -113,13 +113,14 @@ subprocess.run(['sh','-n',mw/'files/etc/hotplug.d/iface/15-mwan3'],check=True)
 
 # Avoid mark/rule collision instead of assuming releases agree.
 edit(mw/'files/etc/init.d/mwan3','start_service() {','''start_service() {
-	if pidof dae honk-core >/dev/null 2>&1 ||
+	if pidof dae daed daed-guard honk-core >/dev/null 2>&1 ||
 	   [ "$(uci -q get dae.config.enabled)" = 1 ] ||
+	   [ "$(uci -q get daed.config.enabled)" = 1 ] ||
 	   [ "$(uci -q get honk.config.enabled)" = 1 ]; then
 		logger -t mwan3 "JRCCP: disable the transparent proxy before enabling MWAN3"
 		return 1
 	fi''')
-for name in ('dae','honk'):
+for name in ('dae','daed','honk'):
     p=dest/name/'files'/f'{name}.init'
     edit(p,'start_service() {','''start_service() {
 	if /etc/init.d/mwan3 enabled >/dev/null 2>&1 ||
@@ -129,5 +130,5 @@ for name in ('dae','honk'):
 	fi''')
     subprocess.run(['sh','-n',p],check=True)
 p=root/'include/rootfs.mk'
-edit(p,' dae honk adguardhome dockerd " | grep -q',' dae honk adguardhome dockerd mwan3 " | grep -q')
+edit(p,' dae daed honk adguardhome dockerd appfilter " | grep -q',' dae daed honk adguardhome dockerd appfilter mwan3 " | grep -q')
 print('Pinned public LuCI themes, preserved translations, and staged opt-in nft-backed multi-WAN.')
