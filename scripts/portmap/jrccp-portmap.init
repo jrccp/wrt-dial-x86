@@ -1,0 +1,6 @@
+#!/bin/sh /etc/rc.common
+START=15
+boot() {
+  /usr/sbin/jrccp-portmap apply
+}
+start() { echo 'Boot-only service; no live rename' >&2; return 1; }
