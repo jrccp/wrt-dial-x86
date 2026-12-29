@@ -4,12 +4,12 @@ source=pathlib.Path(__file__).with_name('jrccp-portmap').read_text()
 # Test actual helper's identity/parking logic with a fake sysfs and command boundary.
 ids=[('02:00:00:00:00:%02x'%i,'0000:00:%02x.0'%(0x12+i),'virtio_net') for i in range(3)]
 ids += [('02:00:00:00:00:03','0000:00:10.0','r8125'),('02:00:00:00:00:04','0000:00:11.0','mlx5_core')]
-def run(order,missing=None,live=False,duplicate=False):
+def run(order,missing=None,live=False,duplicate=False,parked=False):
     with tempfile.TemporaryDirectory() as t:
         p=pathlib.Path(t); sys=p/'net'; sys.mkdir(); bins=p/'bin'; bins.mkdir()
         for pos,i in enumerate(order):
             if i==missing:continue
-            mac,pci,driver=ids[i]; n=sys/f'eth{pos}'; n.mkdir()
+            mac,pci,driver=ids[i]; n=sys/(f'jrp{20+i}' if parked and pos!=i else f'eth{pos}'); n.mkdir()
             d=p/'devices'/pci
             if driver=='virtio_net':d=d/f'virtio{i}'
             d.mkdir(parents=True)
@@ -41,6 +41,7 @@ if sys.argv[5]=='name':
 """,
           'pidof':'#!/bin/sh\nexit '+('0' if live else '1')+'\n',
           'sleep':'#!/bin/sh\nexit 0\n',
+          'sort':"#!/bin/sh\n[ \"$#\" = 2 ] && [ \"$1\" = -u ] || exit 23\nexec /usr/bin/sort -u \"$2\"\n",
         }
         for n,s in scripts.items():f=bins/n;f.write_text(s);f.chmod(0o755)
         h=p/'helper'; h.write_text(source.replace('SYS=/sys/class/net',f'SYS={sys}').replace('[ -f /etc/config/$MAP ]',f'[ -f {mapping} ]'))
@@ -65,4 +66,5 @@ run([4,3,2,1,0])
 run([3,4,0,1,2],missing=4)
 run([3,4,0,1,2],live=True)
 run([3,4,0,1,2],duplicate=True)
+run([4,3,2,1,0],parked=True)
 print('PORTMAP_HOST_TEST_PASS')
