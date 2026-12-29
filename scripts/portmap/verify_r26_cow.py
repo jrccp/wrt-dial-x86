@@ -125,7 +125,7 @@ for pair in eth0:02 eth1:03 eth2:04 eth3:00 eth4:01; do
  role=${pair%:*}; last=${pair#*:}; test "$(cat /sys/class/net/$role/address)" = "02:26:00:00:00:$last"
  test "$(uci get jrccp_portmap.$role.mac)" = "02:26:00:00:00:$last"
 done
-test "$(stat -c %a /etc/config/jrccp_portmap)" = 600
+test "$(ls -l /etc/config/jrccp_portmap | awk '{print $1}')" = -rw-------
 test "$(uci get network.lan.device)" = eth4
 test "$(uci get network.wan.device)" = eth3
 test "$(uci get network.lan1.device)" = br-lan1
