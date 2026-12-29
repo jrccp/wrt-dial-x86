@@ -1,4 +1,4 @@
-name: R24 functional diagnostic
+name: R25 COW patch functional preflight
 on:
   push:
     branches: ['verify/r23-stock-upgrade']
@@ -31,6 +31,7 @@ jobs:
           set -Eeuo pipefail
           export PYTHONPATH="$PWD/scripts"
           cp scripts/portmap/r24-functional.py independent-lab/r24-functional.py
+          cp scripts/portmap/dockerd-r25.init independent-lab/dockerd-r25.init
           python3 independent-lab/r24-functional.py 2>&1 | tee independent-lab/functional-result.txt
       - name: Print synthetic guest diagnostic serial
         if: always()
