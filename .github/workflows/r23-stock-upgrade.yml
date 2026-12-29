@@ -33,6 +33,8 @@ jobs:
           cp scripts/portmap/r24-functional.py independent-lab/r24-functional.py
           cp scripts/portmap/dockerd-r25.init independent-lab/dockerd-r25.init
           cp scripts/portmap/agh-restore.sh independent-lab/agh-restore.sh
+          cp scripts/portmap/multidial-r25.rpc independent-lab/multidial-r25.rpc
+          bash -n independent-lab/multidial-r25.rpc
           sudo modprobe ppp_generic
           sudo modprobe pppoe
           test -c /dev/ppp || sudo mknod /dev/ppp c 108 0

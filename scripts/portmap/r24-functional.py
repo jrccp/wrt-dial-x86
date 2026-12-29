@@ -15,6 +15,7 @@ with gzip.open(image,'rb') as i,disk.open('xb') as o:
 stage=p/'patched-fixture';stage.mkdir()
 shutil.copyfile(p/'dockerd-r25.init',stage/'dockerd.init')
 shutil.copyfile(p/'agh-restore.sh',stage/'agh-restore.sh')
+shutil.copyfile(p/'multidial-r25.rpc',stage/'multidial-r25.rpc')
 (stage/'dnscheck.c').write_text("#include <arpa/inet.h>\n#include <errno.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <stdint.h>\n#include <string.h>\n#include <sys/socket.h>\n#include <sys/time.h>\n#include <unistd.h>\n\nstatic uint16_t u16(const unsigned char *p) { return (uint16_t)((p[0]<<8)|p[1]); }\nstatic int skipname(const unsigned char *p, int n, int pos) {\n    while(pos<n) {\n        unsigned int k=p[pos++];\n        if(k==0) return pos;\n        if((k&192)==192) return pos<n ? pos+1 : -1;\n        if(k>63 || pos+(int)k>n) return -1;\n        pos+=(int)k;\n    }\n    return -1;\n}\nstatic int exact(int fd, unsigned char *p, int n) {\n    for(int i=0;i<n;) { int r=read(fd,p+i,n-i); if(r<=0) return -1; i+=r; }\n    return n;\n}\nint main(int argc,char **argv) {\n    // One query, explicit expected DNS record. Never connects outside the guest.\n    if(argc!=3) return 2;\n    int tcp=!strcmp(argv[1],\"tcp\");\n    int t=!strcmp(argv[2],\"A\")?1:28;\n    unsigned char q[]={0x25,0x12,1,0,0,1,0,0,0,0,0,0,3,'r','2','5',4,'t','e','s','t',0,0,0,0,1};\n    q[23]=(unsigned char)t;\n    struct sockaddr_in a={.sin_family=AF_INET,.sin_port=htons(5353)};\n    inet_pton(AF_INET,\"127.0.0.1\",&a.sin_addr);\n    int fd=socket(AF_INET,tcp?SOCK_STREAM:SOCK_DGRAM,0);\n    struct timeval tv={.tv_sec=8};\n    if(fd<0 || setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof tv)<0 ||\n       setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&tv,sizeof tv)<0 ||\n       connect(fd,(struct sockaddr*)&a,sizeof a)<0) { perror(\"DNS connect\"); return 3; }\n    unsigned char b[4096]; int n;\n    if(tcp) {\n        b[0]=0; b[1]=sizeof q; memcpy(b+2,q,sizeof q);\n        if(write(fd,b,sizeof q+2)!=(int)sizeof q+2 || exact(fd,b,2)!=2) { perror(\"DNS TCP\"); return 4; }\n        n=u16(b);\n        if(n>(int)sizeof b || exact(fd,b,n)!=n) return 5;\n    } else {\n        if(write(fd,q,sizeof q)!=(int)sizeof q) return 6;\n        n=read(fd,b,sizeof b);\n    }\n    close(fd);\n    if(n<12 || u16(b)!=0x2512 || !(b[2]&128) || (b[3]&15)||u16(b+4)!=1) { fprintf(stderr,\"bad DNS header len=%d\\n\",n);return 7; }\n    int pos=skipname(b,n,12);\n    if(pos<0 || pos+4>n) return 8;\n    pos+=4;\n    unsigned char want[16]; int z=t==1?4:16;\n    inet_pton(t==1?AF_INET:AF_INET6,t==1?\"192.0.2.123\":\"2001:db8::123\",want);\n    for(int i=0;i<u16(b+6);i++) {\n        pos=skipname(b,n,pos);\n        if(pos<0 || pos+10>n) return 9;\n        int type=u16(b+pos),cls=u16(b+pos+2),len=u16(b+pos+8);pos+=10;\n        if(pos+len>n) return 10;\n        if(type==t && cls==1 && len==z && !memcmp(b+pos,want,z)) {\n            printf(\"DNS_%s_%s_PASS\\n\",argv[1],argv[2]);return 0;\n        }\n        pos+=len;\n    }\n    fprintf(stderr,\"expected record missing, answers=%u\\n\",u16(b+6));\n    return 11;\n}\n")
 sp.run(['gcc','-O2','-static','-Wall','-Wextra','-Werror',str(stage/'dnscheck.c'),'-o',str(stage/'dnscheck')],check=True)
 (stage/'dnscheck.c').unlink()
@@ -155,6 +156,11 @@ chmod 755 /tmp/dnscheck
 /tmp/dnscheck tcp AAAA
 ''',160)
     check('MULTIDIAL',r'''set -ex
+sh -n /tmp/patch/multidial-r25.rpc
+cp /tmp/patch/multidial-r25.rpc /usr/libexec/rpcd/jrccp.multidial
+chmod 755 /usr/libexec/rpcd/jrccp.multidial
+/etc/init.d/rpcd restart
+i=0; until ubus list jrccp.multidial | grep -Fxq jrccp.multidial; do i=$((i+1)); test "$i" -lt 30; sleep 1; done
 find /usr/share/luci/menu.d /usr/share/rpcd/acl.d /www/luci-static/resources -iname '*multidial*'
 ls -l /usr/sbin | grep -Ei 'mwan|multidial'
 uci show mwan3
@@ -204,24 +210,7 @@ i=0; until up wan; do i=$((i+1)); if [ "$i" -ge 60 ]; then logread | tail -90; e
 ubus call jrccp.multidial apply '{"wan":"wan","count":3}' | tee /tmp/multi-apply
 test "$(jsonfilter -i /tmp/multi-apply -e '@.ok')" = true
 test "$(jsonfilter -i /tmp/multi-apply -e '@.changed')" = true
-echo MULTI_CONFIG_AFTER_RPC
-uci -q show network | grep -E 'jrccp_md|network.wan' || true
-grep -A8 -B2 'jrccp_md' /etc/config/network || true
-uci -q changes network || true
-ubus list 'network.interface.*'
-if ! uci -q get network.jrccp_md_w2; then
- echo MULTI_RPC_FILE_NOT_COMMITTED
- cp /usr/libexec/rpcd/jrccp.multidial /tmp/multi-debug
- sed -i 's@cleanup() {.*@cleanup() { [ -z "$tmp" ] || { echo STAGED_FILES >\\&2; ls -la "$tmp" "$tmp/stage" "$tmp/delta" >\\&2; cat "$tmp/batch" "$tmp/stage/network" >\\&2; }; rmdir /var/lock/jrccp-multidial 2>/dev/null; }@' /tmp/multi-debug
- printf '%s\n' '{"wan":"wan","count":3}' | sh -x /tmp/multi-debug call apply || true
- echo MULTI_CONFIG_AFTER_DIRECT
- uci -q show network | grep -E 'jrccp_md|network.wan' || true
- grep -A8 -B2 'jrccp_md' /etc/config/network || true
- uci -q changes network || true
- exit 1
-fi
-ubus call network reload
-sleep 3
+uci -q show network | grep -E 'jrccp_md|network.wan'
 ubus list 'network.interface.*'
 for p in 2 3; do
  w=jrccp_md_w$p
