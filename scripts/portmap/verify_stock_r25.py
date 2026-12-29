@@ -59,7 +59,7 @@ def machine(tag,disk,media=None):
     if media:ext+=['-drive',f'file={media},format=raw,if=virtio,readonly=on']
     net=[]
     for i in range(5):
-        backend=('user,id=n0,net=192.168.1.0/24,host=192.168.1.254,restrict=on,hostfwd=tcp:127.0.0.1:18080-192.168.1.1:80,hostfwd=tcp:127.0.0.1:18222-192.168.1.1:22,hostfwd=tcp:127.0.0.1:18081-192.168.1.1:8080,hostfwd=tcp:127.0.0.1:15353-192.168.1.1:5353,hostfwd=udp:127.0.0.1:15353-192.168.1.1:5353' if i==0 else f'user,id=n{i},net=198.18.{i}.0/24,restrict=on,ipv6=off')
+        backend=('tap,id=n0,ifname=r25stock,script=no,downscript=no' if i==0 else f'user,id=n{i},net=198.18.{i}.0/24,restrict=on,ipv6=off')
         net+=['-netdev',backend,'-device',f'virtio-net-pci,netdev=n{i},mac=52:54:00:12:34:5{i},addr={0x10+i:x}']
     return start(tag,args(f'file={disk},format=qcow2,if=none,id=sys,discard=unmap,detect-zeroes=unmap',ext,net))
 def ready(vm):
@@ -69,9 +69,9 @@ def management(vm):
     cmd(vm,'MGMT_SERVICE','ip -4 -o addr show br-lan.1; cat /sys/class/net/eth4/statistics/rx_packets /sys/class/net/eth4/statistics/tx_packets; netstat -lntp; uci show uhttpd; uci show dropbear; logread | tail -30')
     for i in range(25):
         try:
-            c=http.client.HTTPConnection('127.0.0.1',18080,timeout=3)
+            c=http.client.HTTPConnection('192.168.1.1',80,timeout=3)
             c.request('GET','/'); r=c.getresponse(); print('management HTTP status',r.status,flush=True); assert r.status in (200,301,302,303,307,308,401,403);c.close()
-            with socket.create_connection(('127.0.0.1',18222),timeout=3) as sock:
+            with socket.create_connection(('192.168.1.1',22),timeout=3) as sock:
                 sock.settimeout(3); banner=sock.makefile('rb').readline(256); print('management SSH banner',repr(banner),flush=True); assert banner.startswith(b'SSH-')
             print('MAPPED_ETH4_HTTP_SSH_PASS',flush=True);return
         except (OSError,AssertionError,http.client.HTTPException) as exc:
@@ -307,13 +307,14 @@ def init():
 def dns_over_client(tag):
     import socket, struct, ipaddress, http.client
     name=f'{tag.lower()}.r25.test'
-    # Host -> mapped management eth4 VLAN1 -> AGH:5353 -> local controlled upstream.
+    # Isolated host-side Linux TAP -> mapped management eth4 VLAN1 -> AGH:5353.
+    # No SLIRP forwarding: exercise a real Ethernet peer and preserve LAN verification.
     for tcp in (False,True):
         for typ,addr in ((1,'192.0.2.123'),(28,'2001:db8::123')):
             q=struct.pack('!6H',0x2512,0x0100,1,0,0,0)+b''.join(bytes([len(s)])+s.encode() for s in name.split('.'))+b'\0'+struct.pack('!2H',typ,1)
             with socket.socket(socket.AF_INET,socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM) as sock:
                 sock.settimeout(10)
-                sock.connect(('127.0.0.1',15353))
+                sock.connect(('192.168.1.1',5353))
                 def exact(n):
                     b=b''
                     while len(b)<n:
@@ -345,7 +346,7 @@ def dns_over_client(tag):
                 pos+=ln
             assert found,(name,tcp,typ,b)
             print('AGH_LAN_DNS_PASS',tag,'TCP' if tcp else 'UDP',typ,addr,flush=True)
-    c=http.client.HTTPConnection('127.0.0.1',18081,timeout=10)
+    c=http.client.HTTPConnection('192.168.1.1',8080,timeout=10)
     c.request('GET','/');r=c.getresponse()
     assert r.status in (200,301,302,303,307,308),(r.status,r.read(200))
     print('AGH_LAN_WEB_PASS',tag,r.status,flush=True);c.close()
@@ -376,7 +377,12 @@ grep -q '0.0.0.0:8080' /etc/adguardhome/adguardhome.yaml
 sysupgrade -l | grep -Eq '^/?etc/adguardhome/adguardhome.yaml$'
 dnsmasq --conf-file=/dev/null --listen-address=127.0.0.1 --bind-interfaces --port=1856 --pid-file=/tmp/r25dns.pid --address=/r25.test/192.0.2.123 --address=/r25.test/2001:db8::123 --no-resolv
 ''',280)
-    dns_over_client(tag)
+    cmd(vm,'DNS_LISTEN','netstat -lntup; ip neigh show; nft list chain inet fw4 input_lan; logread | grep -Ei "AdGuardHome|jrccp-agh" | tail -40')
+    try:
+        dns_over_client(tag)
+    except Exception:
+        cmd(vm,'DNS_FAILURE','netstat -lntup; ip route; ip neigh show; nft list chain inet fw4 input_lan; logread | tail -100')
+        raise
     if tag=='AFTER1':
         upload(vm,'DOCKER_FIRST',r'''set -ex
 mkdir -p /tmp/r25-root/bin /tmp/r25-root/lib

@@ -14,7 +14,7 @@ jobs:
       - name: Install isolated fixture dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils python3-pexpect e2fsprogs unzip
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils python3-pexpect e2fsprogs unzip tcpdump
       - name: Fetch exact official old stock and verify input
         run: |
           set -Eeuo pipefail
@@ -32,6 +32,15 @@ jobs:
           echo 'a44238b3bbcb570390342c6a6bb9a60c966794f83c782646c8de502de7a3219d  independent-lab/candidate.zip' | sha256sum -c
           unzip -q independent-lab/candidate.zip -d independent-lab/candidate
           echo 'afff5f4a8bc1f00c1909c4d6fffb760eb643a09ede4ed957531fba922781ff74  independent-lab/candidate/NOT-FOR-FLASH-x86-6.18.68.img.gz' | sha256sum -c
+      - name: Establish isolated Ethernet LAN test peer (no hostfwd)
+        run: |
+          set -Eeuo pipefail
+          test -z "$(ip -4 route show exact 192.168.1.0/24)"
+          sudo ip tuntap add dev r25stock mode tap user "$(id -u)"
+          sudo ip addr add 192.168.1.254/24 dev r25stock
+          sudo ip link set r25stock up
+          ip -4 route get 192.168.1.1 | grep -q 'dev r25stock'
+          ip -4 addr show dev r25stock
       - name: Old five-NIC stock fixture and exact AGH private-staging backup list
         run: |
           set -Eeuo pipefail
@@ -41,11 +50,19 @@ jobs:
         run: |
           set -Eeuo pipefail
           export PYTHONPATH="$PWD/scripts"
+          sudo tcpdump -n -i r25stock -U -w "$PWD/independent-lab/lan-dns.pcap" 'port 5353 or port 8080' >/tmp/r25-tcpdump.log 2>&1 &
+          capture=$!
+          trap 'sudo kill "$capture" 2>/dev/null || true; wait "$capture" || true; sudo chmod a+r independent-lab/lan-dns.pcap 2>/dev/null || true' EXIT
           python3 independent-lab/stock-upgrade.py upgrade "$PWD/independent-lab/candidate/NOT-FOR-FLASH-x86-6.18.68.img.gz" afff5f4a8bc1f00c1909c4d6fffb760eb643a09ede4ed957531fba922781ff74 6.18.68 2>&1 | tee independent-lab/upgrade-result.txt
       - name: Print isolated serial diagnostics on failure
         if: failure()
         run: |
           for f in independent-lab/R21_STOCK_*.log; do test ! -f "$f" || { echo "==== $f"; tail -n 1000 "$f"; }; done
+      - name: Print LAN packet evidence and clean isolated tap
+        if: always()
+        run: |
+          test ! -f independent-lab/lan-dns.pcap || sudo tcpdump -nn -r independent-lab/lan-dns.pcap | tail -80
+          sudo ip link del r25stock || true
       - name: Preserve exact upgrade and plugin proof
         if: always()
         uses: actions/upload-artifact@v4
@@ -56,6 +73,7 @@ jobs:
             independent-lab/*.json
             independent-lab/*-result.txt
             independent-lab/candidate/SHA256SUMS.txt
+            independent-lab/lan-dns.pcap
           if-no-files-found: warn
           retention-days: 7
 
