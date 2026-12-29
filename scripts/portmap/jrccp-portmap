@@ -38,7 +38,7 @@ apply)
   [ "$(uci -q get "$MAP.meta.version")" = 1 ] || { log 'Invalid map schema'; exit 1; }
   roles=$(uci -q show "$MAP" | sed -n "s/^$MAP\.\(eth[0-9][0-9]*\)=port$/\1/p")
   [ -n "$roles" ] || { log 'Empty map'; exit 1; }
-  work=$(mktemp -d /tmp/jrccp-portmap.XXXXXX); trap 'rm -f "$work/expected" "$work/plan" "$work/park"; rmdir "$work"' EXIT
+  work=$(mktemp -d /tmp/jrccp-portmap.XXXXXX); trap 'rm -f "$work/expected" "$work/plan" "$work/park" "$work/park.sorted"; rmdir "$work"' EXIT
   : > "$work/expected"; : > "$work/plan"; : > "$work/park"
   for role in $roles; do
     valid_role "$role" || exit 1
@@ -73,14 +73,18 @@ apply)
     if [ -n "$current" ] && [ "$current" != "$role" ]; then printf '%s\n' "$current" >> "$work/park"; fi
     if [ -e "$SYS/$role" ] && [ "$current" != "$role" ]; then printf '%s\n' "$role" >> "$work/park"; fi
   done < "$work/expected"
-  sort -u "$work/park" -o "$work/park"
+  # BusyBox sort does not reliably parse -o after a file operand. Never sort in place.
+  sort -u "$work/park" > "$work/park.sorted"
+  mv "$work/park.sorted" "$work/park"
   # Temporary names derived from ifindex are unique; check all before changing anything.
   while read -r n; do
     [ -d "$SYS/$n/device" ] && [ ! -e "$SYS/$n/master" ] && [ ! -e "$SYS/$n/phy80211" ] || { log "Unsafe occupant $n"; exit 1; }
-    idx=$(cat "$SYS/$n/ifindex"); [ ! -e "$SYS/jrp$idx" ] || { log "Temporary name exists"; exit 1; }
+    idx=$(cat "$SYS/$n/ifindex"); [ "$n" = "jrp$idx" ] && continue
+    [ ! -e "$SYS/jrp$idx" ] || { log "Temporary name exists"; exit 1; }
   done < "$work/park"
   while read -r n; do
     idx=$(cat "$SYS/$n/ifindex")
+    [ "$n" = "jrp$idx" ] && continue
     "$IP" link set dev "$n" down
     "$IP" link set dev "$n" name "jrp$idx"
   done < "$work/park"
