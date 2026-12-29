@@ -1,4 +1,4 @@
-name: R25 stock fixture seed and private-staging backup gate
+name: R25 exact-image stock native-upgrade and plugin gate
 on:
   push:
     branches: ['verify/r25-stock-upgrade']
@@ -8,7 +8,7 @@ permissions:
 jobs:
   stock-upgrade:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Install isolated fixture dependencies
@@ -23,23 +23,39 @@ jobs:
           echo 'c04ea7cfbbdb49b4c834b87053d7e21cfa11c83f1f56503e52488e5ec9e5f665  independent-lab/old.img.gz' | sha256sum -c
           cp scripts/portmap/labvm_r23.py independent-lab/labvm.py
           cp scripts/portmap/verify_stock_r25.py independent-lab/stock-upgrade.py
+      - name: Download exact completed R25 candidate and verify both hashes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          curl --fail --silent --show-error --location --retry 2 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' 'https://api.github.com/repos/jrccp/wrt-dial-x86/actions/artifacts/18136564094/zip' -o independent-lab/candidate.zip
+          echo 'a44238b3bbcb570390342c6a6bb9a60c966794f83c782646c8de502de7a3219d  independent-lab/candidate.zip' | sha256sum -c
+          unzip -q independent-lab/candidate.zip -d independent-lab/candidate
+          echo 'afff5f4a8bc1f00c1909c4d6fffb760eb643a09ede4ed957531fba922781ff74  independent-lab/candidate/NOT-FOR-FLASH-x86-6.18.68.img.gz' | sha256sum -c
       - name: Old five-NIC stock fixture and exact AGH private-staging backup list
         run: |
           set -Eeuo pipefail
           export PYTHONPATH="$PWD/scripts"
           python3 independent-lab/stock-upgrade.py seed 2>&1 | tee independent-lab/seed-result.txt
-      - name: Print synthetic seed serial on failure
+      - name: Run normal native upgrade and actual plugin tests on exact R25
+        run: |
+          set -Eeuo pipefail
+          export PYTHONPATH="$PWD/scripts"
+          python3 independent-lab/stock-upgrade.py upgrade "$PWD/independent-lab/candidate/NOT-FOR-FLASH-x86-6.18.68.img.gz" afff5f4a8bc1f00c1909c4d6fffb760eb643a09ede4ed957531fba922781ff74 6.18.68 2>&1 | tee independent-lab/upgrade-result.txt
+      - name: Print isolated serial diagnostics on failure
         if: failure()
         run: |
-          test ! -f independent-lab/R21_STOCK_SEED.log || tail -n 1000 independent-lab/R21_STOCK_SEED.log
-      - name: Preserve synthetic old-stock proof
+          for f in independent-lab/R21_STOCK_*.log; do test ! -f "$f" || { echo "==== $f"; tail -n 1000 "$f"; }; done
+      - name: Preserve exact upgrade and plugin proof
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: r25-stock-seed-proof
+          name: r25-exact-stock-upgrade-proof
           path: |
             independent-lab/*.log
             independent-lab/*.json
             independent-lab/*-result.txt
+            independent-lab/candidate/SHA256SUMS.txt
           if-no-files-found: warn
           retention-days: 7
+
