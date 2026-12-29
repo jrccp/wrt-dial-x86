@@ -194,7 +194,11 @@ echo OLD_25_12_1_SEED_PASS
 def live(vm,tag,expected):
     ready(vm)
     time.sleep(5)
-    upload(vm, 'ROLECHECK', r"""set -eu
+    upload(vm, 'ROLECHECK', r"""set -eux
+uci show jrccp_portmap
+uci show network
+ip -4 -o addr show
+ip -br link
 for i in 0 1 2 3 4; do
  n=eth$i
  test "$(cat /sys/class/net/$n/address)" = "$(uci get jrccp_portmap.$n.mac)"
