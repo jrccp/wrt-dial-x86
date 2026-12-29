@@ -1,0 +1,50 @@
+name: R23 independent stock native upgrade
+on:
+  push:
+    branches: ['verify/r23-stock-upgrade']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  stock-upgrade:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install isolated fixture dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils python3-pexpect e2fsprogs unzip
+      - name: Verify exact old and new candidates
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          mkdir -p independent-lab/candidate
+          curl --fail --silent --show-error --location --retry 2 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/jrccp/wrt-dial-x86/actions/artifacts/18105058536/zip" -o independent-lab/candidate.zip
+          echo '0943cb99e49360f0bcb95f6cc916138442098ed3f6640f45b96327fb4d611f3a  independent-lab/candidate.zip' | sha256sum -c
+          unzip -q independent-lab/candidate.zip -d independent-lab/candidate
+          (cd independent-lab/candidate && sha256sum -c SHA256SUMS.txt)
+          curl --fail --silent --show-error --location --retry 2 'https://downloads.immortalwrt.org/releases/25.12.1/targets/x86/64/immortalwrt-25.12.1-x86-64-generic-squashfs-combined-efi.img.gz' -o independent-lab/old.img.gz
+          echo 'c04ea7cfbbdb49b4c834b87053d7e21cfa11c83f1f56503e52488e5ec9e5f665  independent-lab/old.img.gz' | sha256sum -c
+          cp scripts/portmap/verify_stock_r23.py independent-lab/stock-upgrade.py
+          cp scripts/portmap/labvm_r23.py independent-lab/labvm.py
+      - name: Actual old 25.12.1 retain-upgrade with five reversed NIC identities
+        run: |
+          set -Eeuo pipefail
+          export PYTHONPATH="$PWD/scripts"
+          python3 independent-lab/stock-upgrade.py seed | tee independent-lab/seed-result.txt
+          hash="$(sha256sum independent-lab/candidate/*.img.gz | cut -d' ' -f1)"
+          python3 independent-lab/stock-upgrade.py upgrade independent-lab/candidate/NOT-FOR-FLASH-x86-6.18.68.img.gz "$hash" 6.18.68 | tee independent-lab/upgrade-result.txt
+      - name: Preserve synthetic serial and hash proof
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: r23-independent-stock-audit
+          path: |
+            independent-lab/*.log
+            independent-lab/*.json
+            independent-lab/*-result.txt
+            independent-lab/candidate/SHA256SUMS.txt
+          if-no-files-found: warn
+          retention-days: 7
