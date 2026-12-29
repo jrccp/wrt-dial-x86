@@ -14,7 +14,7 @@ jobs:
       - name: Install isolated QEMU and PPPoE test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils python3-pexpect unzip ppp pppoe
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils python3-pexpect unzip ppp pppoe e2fsprogs gcc
       - name: Fetch and verify exact previously-delivered R25
         env:
           GH_TOKEN: ${{ github.token }}
@@ -26,7 +26,7 @@ jobs:
           unzip -q independent-lab/candidate.zip -d independent-lab/candidate
           (cd independent-lab/candidate && sha256sum -c SHA256SUMS.txt)
           cp scripts/portmap/labvm_r23.py independent-lab/labvm.py
-          cp scripts/portmap/verify_r25_manual_web.py independent-lab/
+          cp scripts/portmap/verify_r25_manual_web.py scripts/portmap/tcprobe.c independent-lab/
       - name: Reproduce swapped roles then manual UCI change and stale DAE binding
         run: |
           set -Eeuo pipefail

@@ -15,6 +15,11 @@ with gzip.open(image,'rb') as i,raw.open('xb') as o:
     o.truncate(o.tell())
 disk=p/'work.qcow2'
 sp.run(['qemu-img','create','-f','qcow2','-F','raw','-b',str(raw),str(disk)],check=True)
+media=p/'diag.ext4'
+stage=p/'diag'; stage.mkdir()
+sp.run(['gcc','-O2','-static','-Wall','-Wextra','-Werror',str(p/'tcprobe.c'),'-o',str(stage/'tcprobe')],check=True)
+with media.open('xb') as f:f.truncate(8*1024*1024)
+sp.run(['mke2fs','-q','-t','ext4','-m','0','-d',str(stage),str(media)],check=True)
 net=[]
 for i in range(5):
     back=('tap,id=n4,ifname=r26ppp,script=no,downscript=no' if i==4 else
@@ -23,7 +28,7 @@ for i in range(5):
     net+=['-netdev',back,'-device',f'virtio-net-pci,netdev=n{i},mac=02:26:00:00:00:{i:02x},addr={0x10+i:x}']
 def boot(tag):
     return start(tag,args(f'file={disk},format=qcow2,if=none,id=bootdisk',
-      ['-device','virtio-scsi-pci,id=scsi0','-device','scsi-hd,drive=bootdisk,bus=scsi0.0,bootindex=1'],net))
+      ['-device','virtio-scsi-pci,id=scsi0','-device','scsi-hd,drive=bootdisk,bus=scsi0.0,bootindex=1','-drive',f'file={media},format=raw,if=virtio,readonly=on'],net))
 def upload(vm,tag,s,t=180):run_script(vm,tag,s.encode('ascii'),t)
 def off(vm):vm.sendline('sync; poweroff');vm.expect(pexpect.EOF,timeout=180)
 
@@ -52,7 +57,7 @@ uci -q get network.wan.device
 ubus call network.interface.wan status | jsonfilter -e '@.up' -e '@.device' -e '@.l3_device'
 nft list chain inet fw4 input
 nft list chain inet fw4 input_lan
-for n in eth3 eth4 pppoe-wan; do echo "-- $n"; tc filter show dev "$n" ingress 2>/dev/null; tc filter show dev "$n" egress 2>/dev/null; done
+for n in eth3 eth4 pppoe-wan; do echo "-- $n"; /tmp/r26diag/tcprobe "$n" ingress || :; /tmp/r26diag/tcprobe "$n" egress || :; done
 curl -sS -o /dev/null -w 'LOOPBACK_LUCI=%{http_code}\n' --max-time 3 http://127.0.0.1/cgi-bin/luci/ || :
 curl -sS -o /dev/null -w 'LAN_LUCI=%{http_code}\n' --max-time 3 http://192.168.1.1/cgi-bin/luci/ || :
 exit 0
@@ -134,6 +139,7 @@ vm=boot('R25_WEB_MANUAL')
 try:
     wait_ready(vm,'MANUAL')
     time.sleep(5)
+    cmd(vm,'MOUNT_READONLY_DIAG','test "$(cat /sys/class/block/vda/ro)" = 1 && mkdir -p /tmp/r26diag && mount -t ext4 -o ro,noload /dev/vda /tmp/r26diag && test -x /tmp/r26diag/tcprobe')
     diagnose(vm,'BEFORE_SWAP')
     web_probe('BEFORE_SWAP',False)
     # Reproduce manual change without forcing a service restart or rewriting security rules.
@@ -162,6 +168,7 @@ echo MANUAL_SWAP_PPPOE_AND_ADDRESS_PASS
     def dae_case(lan,tag):
         try:
             upload(vm,'DAE_START_'+tag,r"""set -eux
+umask 077
 cat >/tmp/r26-web.dae <<'DAE'
 global {
   log_level: info
@@ -189,7 +196,7 @@ dnsmasq --conf-file=/dev/null --listen-address=127.0.0.1 --bind-interfaces --por
 /usr/bin/dae run -c /tmp/r26-web.dae >/tmp/r26-web-dae.log 2>&1 &
 echo $! >/tmp/r26-web-dae.pid
 i=0
-until tc filter show dev """+lan+r""" ingress | grep -Eq 'tproxy_lan|dae_lan'; do
+until /tmp/r26diag/tcprobe """+lan+r""" ingress && /tmp/r26diag/tcprobe pppoe-wan ingress; do
  i=$((i+1)); if [ "$i" -ge 45 ]; then cat /tmp/r26-web-dae.log; exit 1; fi; sleep 1
 done
 echo DAE_ATTACH_PASS
@@ -200,7 +207,9 @@ echo DAE_ATTACH_PASS
             return ok
         finally:
             cmd(vm,'DAE_STOP_'+tag,'test ! -f /tmp/r26-web-dae.pid || { kill "$(cat /tmp/r26-web-dae.pid)" 2>/dev/null || :; sleep 3; }; tail -50 /tmp/r26-web-dae.log || :')
-    stale=dae_case('eth4','STALE_DAE')
+    try: stale=dae_case('eth4','STALE_DAE')
+    except Exception as exc:
+        print('STALE_DAE_SETUP_FAILED',repr(exc),flush=True); stale=None
     correct=dae_case('eth3','UPDATED_DAE')
     assert correct,'correct interface DAE with real host Web failed'
     print('R25_MANUAL_SWAP_WEB_DIAGNOSTIC_RESULTS',after,after_fw,stale,correct,flush=True)
