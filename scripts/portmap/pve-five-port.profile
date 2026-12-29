@@ -1,0 +1,5 @@
+eth0 0000:00:12.0 0x1af4 0x1000 virtio_net
+eth1 0000:00:13.0 0x1af4 0x1000 virtio_net
+eth2 0000:00:14.0 0x1af4 0x1000 virtio_net
+eth3 0000:00:10.0 0x10ec 0x8125 r8125
+eth4 0000:00:11.0 0x15b3 0x1016 mlx5_core

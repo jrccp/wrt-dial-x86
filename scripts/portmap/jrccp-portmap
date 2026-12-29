@@ -1,11 +1,19 @@
 #!/bin/sh
-# Capture exact current Ethernet identities or restore them before netifd.
+# Boot-only persistent Ethernet identities. No customer MACs in the image.
 set -eu
 SYS=/sys/class/net
 MAP=jrccp_portmap
+MAPFILE=/etc/config/jrccp_portmap
+PROFILE=/usr/share/jrccp-portmap/pve-five-port.profile
 IP=ip
 log() { logger -t jrccp-portmap -- "$*" 2>/dev/null || :; printf '%s\n' "$*" >&2; }
 valid_role(){ printf '%s\n' "$1" | grep -Eq '^eth[0-9]{1,3}$'; }
+pci_path(){
+  local p
+  p=$(readlink -f "$SYS/$1/device") || return 1
+  case "$p" in */virtio[0-9]*) p=${p%/*};; esac
+  printf '%s\n' "$p"
+}
 identity(){
   local n="$1" p driver pci mac
   [ -d "$SYS/$n/device" ] || return 1
@@ -13,14 +21,66 @@ identity(){
   [ ! -e "$SYS/$n/phy80211" ] || return 1
   mac=$(cat "$SYS/$n/address")
   [ "$(cat "$SYS/$n/addr_assign_type")" = 0 ] || return 1
-  p=$(readlink -f "$SYS/$n/device")
+  p=$(pci_path "$n") || return 1
   driver=$(basename "$(readlink -f "$SYS/$n/device/driver")")
-  case "$p" in */virtio[0-9]*) p=${p%/*};; esac
   pci=${p##*/}
   printf '%s\n' "$mac" | grep -Eq '^([0-9a-f]{2}:){5}[0-9a-f]{2}$' || return 1
   printf '%s\n' "$pci" | grep -Eq '^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$' || return 1
   printf '%s\n' "$driver" | grep -Eq '^[a-zA-Z0-9_]+$' || return 1
   printf '%s %s %s\n' "$mac" "$pci" "$driver"
+}
+topology_guard(){
+  [ "$(uci -q get network.lan.device)" = eth4 ] &&
+  [ "$(uci -q get network.wan.device)" = eth3 ] &&
+  [ "$(uci -q get network.wan.proto)" = pppoe ] &&
+  [ "$(uci -q get network.lan1.device)" = br-lan1 ] &&
+  [ "$(uci -q get network.modem.device)" = eth2 ]
+}
+profile_expected(){
+  local role pci vendor device driver f n ids mac npci ndriver p count found ethcount
+  [ -r "$PROFILE" ] || return 1
+  # All five roles and PCI slots must be unique, exact and present.
+  [ "$(wc -l < "$PROFILE")" = 5 ] || return 1
+  [ "$(awk '{print $1}' "$PROFILE" | sort -u | awk 'BEGIN{s=""} {printf "%s%s",s,$0;s=" "}')" = 'eth0 eth1 eth2 eth3 eth4' ] || return 1
+  [ "$(awk '{print $2}' "$PROFILE" | sort -u | wc -l)" = 5 ] || return 1
+  : > "$work/expected"
+  ethcount=0
+  for f in "$SYS"/*; do
+    n=${f##*/}; identity "$n" >/dev/null 2>&1 || continue
+    ethcount=$((ethcount+1))
+  done
+  [ "$ethcount" = 5 ] || return 1
+  while read -r role pci vendor device driver; do
+    valid_role "$role" || return 1
+    found=0; mac=
+    for f in "$SYS"/*; do
+      n=${f##*/}; ids=$(identity "$n" 2>/dev/null) || continue
+      set -- $ids; npci=$2; ndriver=$3
+      [ "$npci" = "$pci" ] && [ "$ndriver" = "$driver" ] || continue
+      p=$(pci_path "$n") || continue
+      [ "$(cat "$p/vendor")" = "$vendor" ] && [ "$(cat "$p/device")" = "$device" ] || continue
+      found=$((found+1)); mac=$1
+    done
+    [ "$found" = 1 ] || return 1
+    printf '%s %s %s %s\n' "$role" "$mac" "$pci" "$driver" >> "$work/expected"
+  done < "$PROFILE"
+  [ "$(awk '{print $2}' "$work/expected" | sort -u | wc -l)" = 5 ] || return 1
+}
+find_exact(){
+  local needle="$1" f n ids current= found=0
+  for f in "$SYS"/*; do
+    n=${f##*/}; ids=$(identity "$n" 2>/dev/null) || continue
+    [ "$ids" = "$needle" ] || continue
+    found=$((found+1)); current=$n
+  done
+  [ "$found" = 1 ] || return 1
+  printf '%s\n' "$current"
+}
+capture_or_persist(){
+  printf "config schema 'meta'\n\toption version '1'\n"
+  while read -r role mac pci driver; do
+    printf "\nconfig port '%s'\n\toption mac '%s'\n\toption pci '%s'\n\toption driver '%s'\n" "$role" "$mac" "$pci" "$driver"
+  done
 }
 case "${1:-}" in
 capture)
@@ -33,50 +93,60 @@ capture)
   done
   ;;
 apply)
-  [ -f /etc/config/$MAP ] || exit 0
   if pidof netifd >/dev/null 2>&1; then log 'Refusing live rename while netifd is running'; exit 1; fi
-  [ "$(uci -q get "$MAP.meta.version")" = 1 ] || { log 'Invalid map schema'; exit 1; }
-  roles=$(uci -q show "$MAP" | sed -n "s/^$MAP\.\(eth[0-9][0-9]*\)=port$/\1/p")
-  [ -n "$roles" ] || { log 'Empty map'; exit 1; }
-  work=$(mktemp -d /tmp/jrccp-portmap.XXXXXX); trap 'rm -f "$work/expected" "$work/plan" "$work/park" "$work/park.sorted"; rmdir "$work"' EXIT
+  work=$(mktemp -d /tmp/jrccp-portmap.XXXXXX); staged=
+  trap 'rm -f "$work/expected" "$work/plan" "$work/park" "$work/park.sorted"; [ -z "$staged" ] || rm -f "$staged"; rmdir "$work"' EXIT
   : > "$work/expected"; : > "$work/plan"; : > "$work/park"
-  for role in $roles; do
-    valid_role "$role" || exit 1
-    mac=$(uci -q get "$MAP.$role.mac")
-    pci=$(uci -q get "$MAP.$role.pci")
-    driver=$(uci -q get "$MAP.$role.driver")
-    printf '%s\n' "$mac" | grep -Eq '^([0-9a-f]{2}:){5}[0-9a-f]{2}$' || exit 1
-    printf '%s\n' "$pci" | grep -Eq '^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$' || exit 1
-    printf '%s\n' "$driver" | grep -Eq '^[a-zA-Z0-9_]+$' || exit 1
-    if awk -v m="$mac" -v p="$pci" '$2==m || $3==p {found=1} END{exit !found}' "$work/expected"; then log 'Duplicate MAC or PCI identity'; exit 1; fi
-    printf '%s %s %s %s\n' "$role" "$mac" "$pci" "$driver" >> "$work/expected"
-  done
-  # kmodloader has already run. Give slow VF probes a bounded opportunity.
+  fallback=0
+  if [ ! -f "$MAPFILE" ]; then
+    if ! topology_guard; then log 'No saved identity map; target LAN/WAN topology not matched, no rename'; exit 0; fi
+    attempt=0
+    until profile_expected; do
+      attempt=$((attempt+1))
+      if [ "$attempt" -ge 30 ]; then log 'No saved map; exact five-port PCI/driver profile not matched, no rename'; exit 1; fi
+      sleep 1
+    done
+    fallback=1
+    log 'No saved map; exact five-port PCI/driver profile matched, using observed permanent MACs'
+  else
+    [ "$(uci -q get "$MAP.meta.version")" = 1 ] || { log 'Invalid map schema'; exit 1; }
+    roles=$(uci -q show "$MAP" | sed -n "s/^$MAP\.\(eth[0-9][0-9]*\)=port$/\1/p")
+    [ -n "$roles" ] || { log 'Empty map'; exit 1; }
+    for role in $roles; do
+      valid_role "$role" || exit 1
+      mac=$(uci -q get "$MAP.$role.mac")
+      pci=$(uci -q get "$MAP.$role.pci")
+      driver=$(uci -q get "$MAP.$role.driver")
+      printf '%s\n' "$mac" | grep -Eq '^([0-9a-f]{2}:){5}[0-9a-f]{2}$' || exit 1
+      printf '%s\n' "$pci" | grep -Eq '^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$' || exit 1
+      printf '%s\n' "$driver" | grep -Eq '^[a-zA-Z0-9_]+$' || exit 1
+      if awk -v m="$mac" -v p="$pci" '$2==m || $3==p {found=1} END{exit !found}' "$work/expected"; then log 'Duplicate MAC or PCI identity'; exit 1; fi
+      printf '%s %s %s %s\n' "$role" "$mac" "$pci" "$driver" >> "$work/expected"
+    done
+  fi
+  # Resolve all identities before *any* rename. Never strand a partial set.
   attempt=0
   while :; do
     : > "$work/plan"
     while read -r role mac pci driver; do
-      found=0; iface=
-      for f in "$SYS"/*; do
-        n=${f##*/}; ids=$(identity "$n" 2>/dev/null) || continue
-        if [ "$ids" = "$mac $pci $driver" ]; then found=$((found+1)); iface=$n; fi
-      done
-      if [ "$found" = 1 ]; then printf '%s %s\n' "$role" "$iface" >> "$work/plan"; fi
+      current=$(find_exact "$mac $pci $driver") || continue
+      printf '%s %s\n' "$role" "$current" >> "$work/plan"
     done < "$work/expected"
     [ "$(wc -l < "$work/plan")" = "$(wc -l < "$work/expected")" ] && break
-    attempt=$((attempt+1)); [ "$attempt" -ge 10 ] && break; sleep 1
+    attempt=$((attempt+1))
+    if [ "$attempt" -ge 30 ]; then log 'Incomplete/ambiguous identity set; no rename'; exit 1; fi
+    sleep 1
   done
-  # Park every mismatched intended device and every wrong occupant of an expected name.
-  while read -r role mac pci driver; do
-    current=$(awk -v r="$role" '$1==r{print $2}' "$work/plan")
-    if [ -z "$current" ]; then log "Missing exact identity for $role ($pci/$driver); no fallback assignment"; fi
-    if [ -n "$current" ] && [ "$current" != "$role" ]; then printf '%s\n' "$current" >> "$work/park"; fi
-    if [ -e "$SYS/$role" ] && [ "$current" != "$role" ]; then printf '%s\n' "$role" >> "$work/park"; fi
-  done < "$work/expected"
-  # BusyBox sort does not reliably parse -o after a file operand. Never sort in place.
+  while read -r role current; do
+    if [ "$current" != "$role" ]; then printf '%s\n' "$current" >> "$work/park"; fi
+    if [ -e "$SYS/$role" ] && [ "$current" != "$role" ]; then
+      # Do not move an unrecognized occupying NIC.
+      awk -v n="$role" '$2==n{ok=1} END{exit !ok}' "$work/plan" || { log "Unrecognized occupant $role; no rename"; exit 1; }
+      printf '%s\n' "$role" >> "$work/park"
+    fi
+  done < "$work/plan"
   sort -u "$work/park" > "$work/park.sorted"
   mv "$work/park.sorted" "$work/park"
-  # Temporary names derived from ifindex are unique; check all before changing anything.
   while read -r n; do
     [ -d "$SYS/$n/device" ] && [ ! -e "$SYS/$n/master" ] && [ ! -e "$SYS/$n/phy80211" ] || { log "Unsafe occupant $n"; exit 1; }
     idx=$(cat "$SYS/$n/ifindex"); [ "$n" = "jrp$idx" ] && continue
@@ -88,20 +158,22 @@ apply)
     "$IP" link set dev "$n" down
     "$IP" link set dev "$n" name "jrp$idx"
   done < "$work/park"
-  # Re-identify after parking rather than trusting stale kernel names.
   while read -r role mac pci driver; do
-    current=
-    for f in "$SYS"/*; do
-      n=${f##*/}; ids=$(identity "$n" 2>/dev/null) || continue
-      [ "$ids" = "$mac $pci $driver" ] || continue
-      [ -z "$current" ] || { log "Ambiguous post-park identity $role"; exit 1; }
-      current=$n
-    done
-    [ -n "$current" ] || continue
+    current=$(find_exact "$mac $pci $driver") || { log "Missing post-park identity $role"; exit 1; }
     if [ "$current" != "$role" ]; then "$IP" link set dev "$current" name "$role"; fi
     [ "$(identity "$role")" = "$mac $pci $driver" ] || exit 1
     log "$role identity verified"
   done < "$work/expected"
+  if [ "$fallback" = 1 ]; then
+    # Persist identities only on the matching machine. No private MAC in the build.
+    umask 077
+    staged=$(mktemp "${MAPFILE}.XXXXXX")
+    capture_or_persist < "$work/expected" > "$staged"
+    [ ! -e "$MAPFILE" ] || { log 'Map appeared concurrently; no overwrite'; exit 1; }
+    mv "$staged" "$MAPFILE"
+    staged=
+    log 'Five-port profile verified and local identity map saved'
+  fi
   ;;
 *) echo 'Usage: jrccp-portmap capture|apply' >&2; exit 2;;
 esac
