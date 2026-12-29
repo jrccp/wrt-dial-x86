@@ -66,7 +66,7 @@ def ready(vm):
     cmd(vm,'READY','i=0; until pidof uhttpd >/dev/null && ip -o link show eth0 && ip -o link show eth1 && ubus -t 2 list network.interface.lan | grep -q network.interface.lan; do i=$((i+1)); test "$i" -lt 120 || break; sleep 1; done; test "$i" -lt 120',timeout=260)
 def management(vm):
     import socket,http.client
-    cmd(vm,'MGMT_SERVICE','ip -4 -o addr show br-lan.1; ip -s link show eth4; netstat -lntp; uci show uhttpd; uci show dropbear; logread | tail -30')
+    cmd(vm,'MGMT_SERVICE','ip -4 -o addr show br-lan.1; cat /sys/class/net/eth4/statistics/rx_packets /sys/class/net/eth4/statistics/tx_packets; netstat -lntp; uci show uhttpd; uci show dropbear; logread | tail -30')
     for i in range(25):
         try:
             c=http.client.HTTPConnection('127.0.0.1',18080,timeout=3)
@@ -76,7 +76,7 @@ def management(vm):
             print('MAPPED_ETH4_HTTP_SSH_PASS',flush=True);return
         except (OSError,AssertionError,http.client.HTTPException) as exc:
             print('management attempt',i+1,type(exc).__name__,repr(exc),flush=True);time.sleep(2)
-    cmd(vm,'MGMT_FAILURE','ip neigh show; ip -s link show eth4; ip -s link show br-lan.1; nft list chain inet fw4 input_lan; logread | tail -50')
+    cmd(vm,'MGMT_FAILURE','ip neigh show; cat /sys/class/net/eth4/statistics/rx_packets /sys/class/net/eth4/statistics/tx_packets; nft list chain inet fw4 input_lan; logread | tail -50')
     raise AssertionError('no management HTTP/SSH on mapped eth4')
 def filetext(vm,tag,k):
     a=cmd(vm,tag,'od -An -v -tx1 /etc/config/'+k)
@@ -257,6 +257,7 @@ def candidate(file,hashv,kernel):
     run('mke2fs','-q','-t','ext4','-m','0','-L','R21source','-d',str(stage),str(media));media.chmod(0o400)
     vm=machine('R21_STOCK_BEFORE',disk,media)
     try:
+        cmd(vm,'OLD_BOOT_COMPLETE','i=0; until logread | grep -q "init complete"; do i=$((i+1)); test "$i" -lt 120 || break; sleep 1; done; test "$i" -lt 120',timeout=260)
         upload(vm,'RESTORE_OLD_ROLES',r"""set -eu
 /etc/init.d/network stop
 i=0; while pidof netifd >/dev/null; do i=$((i+1)); test "$i" -lt 30; sleep 1; done
@@ -273,6 +274,9 @@ done
 /etc/init.d/firewall restart
 """)
         before=live(vm,'BEFORE','6.12.94')
+        # Old stock has no portmap service; we manually moved links after its boot.
+        # Rebind an address-scoped Dropbear only in this old fixture, never after candidate boot.
+        cmd(vm,'OLD_FIXTURE_REBIND_SSH','/etc/init.d/dropbear restart; i=0; until netstat -lntp | grep -q "192.168.1.1:22"; do i=$((i+1)); test "$i" -lt 60 || break; sleep 1; done; test "$i" -lt 60',timeout=180)
         management(vm)
         oldtexts={k:filetext(vm,'OLD_'+k,k) for k in ('dhcp','system','daede','mwan3')}
         assert before==json.loads((lab/'STOCK_BEFORE.json').read_text())
