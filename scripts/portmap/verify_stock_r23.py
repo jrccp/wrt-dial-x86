@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Isolated reproducible official 25.12.1 BIOS/scsi -> candidate upgrade test.
 Run from x86-r16-boot-audit63 after sourcing env.sh. Never uses production disks."""
-import pathlib as P, hashlib, gzip, struct, zlib, subprocess as sp, time, re, json, sys, shutil
+import os, pathlib as P, hashlib, gzip, struct, zlib, subprocess as sp, time, re, json, sys, shutil
 from labvm import start,cmd,end,args,pexpect
 from stock_boot_readiness import run_script
 lab=P.Path(__file__).resolve().parent
@@ -274,6 +274,10 @@ done
         assert before==json.loads((lab/'STOCK_BEFORE.json').read_text())
         cmd(vm,'COPY','test "$(cat /sys/class/block/vda/ro)" = 1 && mkdir -p /tmp/media && mount -t ext4 -o ro,noload /dev/vda /tmp/media && cp /tmp/media/image.img.gz /tmp/r21.img.gz && umount /tmp/media && test "$(sha256sum /tmp/r21.img.gz | cut -d" " -f1)" = '+hashv,timeout=480)
         cmd(vm,'PRETEST','sysupgrade -T /tmp/r21.img.gz',timeout=480)
+        if os.environ.get('JRCCP_PRETEST_ONLY')=='1':
+            print('STOCK_REBOOT_REVERSE_MAP_HTTP_SSH_PRETEST_PASS',flush=True)
+            poweroff(vm)
+            return
         vm.sendline('sysupgrade /tmp/r21.img.gz')
         vm.expect('Commencing upgrade',timeout=300)
         vm.expect(pexpect.EOF,timeout=3600)
