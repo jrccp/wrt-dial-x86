@@ -1,4 +1,4 @@
-name: R23 independent stock native upgrade
+name: R24 independent stock native upgrade
 on:
   push:
     branches: ['verify/r23-stock-upgrade']
@@ -21,8 +21,8 @@ jobs:
         run: |
           set -Eeuo pipefail
           mkdir -p independent-lab/candidate
-          curl --fail --silent --show-error --location --retry 2 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/jrccp/wrt-dial-x86/actions/artifacts/18105058536/zip" -o independent-lab/candidate.zip
-          echo '0943cb99e49360f0bcb95f6cc916138442098ed3f6640f45b96327fb4d611f3a  independent-lab/candidate.zip' | sha256sum -c
+          curl --fail --silent --show-error --location --retry 2 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/jrccp/wrt-dial-x86/actions/artifacts/18114206728/zip" -o independent-lab/candidate.zip
+          echo 'd9adc3c940b675629c6eb25834c9996a9d0ebcb4e50287e7b7f20584b63a16ba  independent-lab/candidate.zip' | sha256sum -c
           unzip -q independent-lab/candidate.zip -d independent-lab/candidate
           (cd independent-lab/candidate && sha256sum -c SHA256SUMS.txt)
           curl --fail --silent --show-error --location --retry 2 'https://downloads.immortalwrt.org/releases/25.12.1/targets/x86/64/immortalwrt-25.12.1-x86-64-generic-squashfs-combined-efi.img.gz' -o independent-lab/old.img.gz
@@ -35,12 +35,12 @@ jobs:
           export PYTHONPATH="$PWD/scripts"
           python3 independent-lab/stock-upgrade.py seed 2>&1 | tee independent-lab/seed-result.txt
           hash="$(sha256sum independent-lab/candidate/*.img.gz | cut -d' ' -f1)"
-          JRCCP_PRETEST_ONLY=1 python3 independent-lab/stock-upgrade.py upgrade independent-lab/candidate/NOT-FOR-FLASH-x86-6.18.68.img.gz "$hash" 6.18.68 2>&1 | tee independent-lab/pretest-result.txt
+          python3 independent-lab/stock-upgrade.py upgrade independent-lab/candidate/NOT-FOR-FLASH-x86-6.18.68.img.gz "$hash" 6.18.68 2>&1 | tee independent-lab/upgrade-result.txt
       - name: Preserve synthetic serial and hash proof
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: r23-independent-stock-audit
+          name: r24-independent-stock-audit
           path: |
             independent-lab/*.log
             independent-lab/*.json
