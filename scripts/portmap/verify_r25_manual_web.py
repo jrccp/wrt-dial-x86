@@ -173,6 +173,7 @@ cat >/tmp/r26-web.dae <<'DAE'
 global {
   log_level: info
   auto_config_kernel_parameter: true
+  disable_waiting_network: true
   lan_interface: """+lan+r"""
   wan_interface: pppoe-wan
   fallback_resolver: '127.0.0.1:1856'
