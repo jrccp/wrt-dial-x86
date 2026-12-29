@@ -1,7 +1,7 @@
-name: R25 exact-image stock native-upgrade and plugin gate
+name: R25 exact installed functional and PPPoE verification
 on:
   push:
-    branches: ['verify/r25-stock-upgrade']
+    branches: ['verify/r25-exact-functional']
 permissions:
   contents: read
   actions: read
@@ -14,43 +14,41 @@ jobs:
       - name: Install isolated fixture dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils python3-pexpect e2fsprogs unzip
-      - name: Fetch exact official old stock and verify input
-        run: |
-          set -Eeuo pipefail
-          mkdir -p independent-lab
-          curl --fail --silent --show-error --location --retry 2 'https://downloads.immortalwrt.org/releases/25.12.1/targets/x86/64/immortalwrt-25.12.1-x86-64-generic-squashfs-combined-efi.img.gz' -o independent-lab/old.img.gz
-          echo 'c04ea7cfbbdb49b4c834b87053d7e21cfa11c83f1f56503e52488e5ec9e5f665  independent-lab/old.img.gz' | sha256sum -c
-          cp scripts/portmap/labvm_r23.py independent-lab/labvm.py
-          cp scripts/portmap/verify_stock_r25.py independent-lab/stock-upgrade.py
-      - name: Download exact completed R25 candidate and verify both hashes
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils python3-pexpect e2fsprogs unzip ppp pppoe
+      - name: Verify exact R25 candidate
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -Eeuo pipefail
-          curl --fail --silent --show-error --location --retry 2 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' 'https://api.github.com/repos/jrccp/wrt-dial-x86/actions/artifacts/18136564094/zip' -o independent-lab/candidate.zip
+          mkdir -p independent-lab/candidate
+          curl --fail --silent --show-error --location --retry 2 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/jrccp/wrt-dial-x86/actions/artifacts/18136564094/zip" -o independent-lab/candidate.zip
           echo 'a44238b3bbcb570390342c6a6bb9a60c966794f83c782646c8de502de7a3219d  independent-lab/candidate.zip' | sha256sum -c
           unzip -q independent-lab/candidate.zip -d independent-lab/candidate
-          echo 'afff5f4a8bc1f00c1909c4d6fffb760eb643a09ede4ed957531fba922781ff74  independent-lab/candidate/NOT-FOR-FLASH-x86-6.18.68.img.gz' | sha256sum -c
-      - name: Old five-NIC stock fixture and exact AGH private-staging backup list
+          (cd independent-lab/candidate && sha256sum -c SHA256SUMS.txt)
+          cp scripts/portmap/labvm_r23.py independent-lab/labvm.py
+      - name: Exact R25 functional diagnostic without production network
         run: |
           set -Eeuo pipefail
           export PYTHONPATH="$PWD/scripts"
-          python3 independent-lab/stock-upgrade.py seed 2>&1 | tee independent-lab/seed-result.txt
-      - name: Run normal native upgrade and actual plugin tests on exact R25
+          cp scripts/portmap/r25-functional.py independent-lab/r25-functional.py
+          sudo modprobe ppp_generic
+          sudo modprobe pppoe
+          test -c /dev/ppp || sudo mknod /dev/ppp c 108 0
+          sudo ip tuntap add dev r25ppp mode tap user "$(id -u)"
+          sudo ip link set r25ppp up
+          printf '%s\n' noauth noipdefault noccp nodeflate nobsdcomp 'mtu 1492' 'mru 1492' > independent-lab/ppp-options
+          sudo pppoe-server -I r25ppp -L 198.18.2.1 -R 198.18.2.10 -N 8 -O "$PWD/independent-lab/ppp-options"
+          trap 'sudo ip link del r25ppp || true' EXIT
+          python3 independent-lab/r25-functional.py 2>&1 | tee independent-lab/functional-result.txt
+      - name: Print synthetic guest diagnostic serial
+        if: always()
         run: |
-          set -Eeuo pipefail
-          export PYTHONPATH="$PWD/scripts"
-          python3 independent-lab/stock-upgrade.py upgrade "$PWD/independent-lab/candidate/NOT-FOR-FLASH-x86-6.18.68.img.gz" afff5f4a8bc1f00c1909c4d6fffb760eb643a09ede4ed957531fba922781ff74 6.18.68 2>&1 | tee independent-lab/upgrade-result.txt
-      - name: Print isolated serial diagnostics on failure
-        if: failure()
-        run: |
-          for f in independent-lab/R21_STOCK_*.log; do test ! -f "$f" || { echo "==== $f"; tail -n 1000 "$f"; }; done
-      - name: Preserve exact upgrade and plugin proof
+          test ! -f independent-lab/R25-FUNCTIONAL.log || tail -n 2800 independent-lab/R25-FUNCTIONAL.log
+      - name: Preserve synthetic serial and hash proof
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: r25-exact-stock-upgrade-proof
+          name: r25-functional-diagnostic
           path: |
             independent-lab/*.log
             independent-lab/*.json
@@ -58,4 +56,3 @@ jobs:
             independent-lab/candidate/SHA256SUMS.txt
           if-no-files-found: warn
           retention-days: 7
-
