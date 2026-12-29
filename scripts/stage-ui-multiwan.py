@@ -62,14 +62,21 @@ mp=dest/'luci-app-jrccp-multidial'
 copy(src/'multidial/packages/luci-app-jrccp-multidial',mp)
 shutil.copyfile('scripts/multidial.Makefile',mp/'Makefile')
 backend=mp/'root/usr/libexec/rpcd/jrccp.multidial'
-edit(backend,'''setopt "network.$w.defaultroute" 0 && setopt "network.$w.peerdns" 0''',
-             '''setopt "network.$w.defaultroute" 1 && setopt "network.$w.ip4table" 500 && setopt "network.$w.peerdns" 0''')
+# The pinned upstream backend used UCI -P for commit, which suppresses the commit.
+assert subprocess.check_output(['git','hash-object',str(backend)],text=True).strip()=='c3c6bdfb63d14bc6f6b180f3d190bbde233f2d76'
+shutil.copyfile('scripts/r25/multidial-r25.rpc',backend)
 backend.chmod(0o755)
 view=mp/'htdocs/luci-static/resources/view/jrccp-multidial/index.js'
 edit(view,'本插件只创建附加 IPv4 PPPoE 会话，不启用负载均衡、IPv6-PD 或单连接带宽叠加。','本页面只管理附加 IPv4 PPPoE 会话。负载均衡请在「网络 → 负载均衡 (MWAN3)」单独启用和验收。不支持 IPv6-PD 多拨或单连接带宽叠加。')
 edit(view,'负载均衡：未实现','负载均衡：在 MWAN3 单独设置')
 test=mp/'tests/test_mock.py'
-edit(test,"    assert result['jrccp_md_w2']['defaultroute']=='0'","    assert result['jrccp_md_w2']['defaultroute']=='1'\n    assert result['jrccp_md_w2']['ip4table']=='500'")
+edit(test,'elif arg=="-P": args.pop(0)','elif arg=="-t": args.pop(0)\n    elif arg=="-P": sys.exit(1)')
+edit(test,'            command(*a)','            if os.environ.get("MD_SILENT_DROP")=="1" and a[0]=="set" and a[1].startswith("network.jrccp_md_w2.proto="): continue\n            command(*a)')
+edit(test,'fail_batch=False,fail_commit=False):','fail_batch=False,fail_commit=False,silent_drop=False):')
+edit(test,"'MD_FAIL_COMMIT':'1' if fail_commit else '0'}","'MD_FAIL_COMMIT':'1' if fail_commit else '0','MD_SILENT_DROP':'1' if silent_drop else '0'}")
+edit(test,"    assert get('network')==network and get('firewall')==firewall\n    assert call('call','apply',payload={'wan':'wan','count':3})","    assert call('call','apply',payload={'wan':'wan','count':2},silent_drop=True)['error']=='UCI_STAGE_VERIFY_FAILED'\n    assert get('network')==network and get('firewall')==firewall\n    assert call('call','apply',payload={'wan':'wan','count':3})")
+edit(test,"    assert result['jrccp_md_w2']['defaultroute']=='0'","    assert result['jrccp_md_w2']['defaultroute']=='1'\n    assert result['jrccp_md_w2']['ip4table']=='500'\n    assert result['jrccp_md_w2']['pppname']=='pppoe-jrccp2'")
+edit(test,"    result=get('network');result['jrccp_md_w2']={'.type':'interface','proto':'dhcp'};put('network',result)","    result=dict(network); result['jrccp2']={'.type':'interface','proto':'pppoe','device':'eth1','username':'fixture-user'}; put('network',result)\n    assert call('call','apply',payload={'wan':'wan','count':2})['error']=='NAME_CONFLICT'\n    assert get('network')==result\n    put('network',network)\n    result=get('network');result['jrccp_md_w2']={'.type':'interface','proto':'dhcp'};put('network',result)")
 for cmd in (['sh','-n',backend],['node','--check',view],['python3',test]):
     subprocess.run(cmd,check=True)
 subprocess.run(['node','tests/test_view.js'],cwd=mp,check=True)
@@ -132,3 +139,4 @@ for name in ('dae','daed','honk'):
 p=root/'include/rootfs.mk'
 edit(p,' dae daed honk adguardhome dockerd appfilter " | grep -q',' dae daed honk adguardhome dockerd appfilter mwan3 " | grep -q')
 print('Pinned public LuCI themes, preserved translations, and staged opt-in nft-backed multi-WAN.')
+

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stage only verified public package sources; never import local configurations."""
 from pathlib import Path
-import json, re, shutil, subprocess, tarfile
+import hashlib, json, re, shutil, subprocess, tarfile
 root=Path('upstream')
 dst=root/'package/jrccp'
 dst.mkdir()
@@ -80,9 +80,28 @@ agh=package('adguardhome','1.0.3','Official AdGuard Home x86_64','GPL-3.0-only',
     ('AdGuardHome','usr/bin/AdGuardHome','BIN'),('LICENSE.txt','usr/share/licenses/adguardhome/LICENSE.txt','DATA'),
     ('files/adguardhome.init','etc/init.d/adguardhome','BIN'),('files/adguardhome.conf','etc/config/adguardhome','CONF'),
     ('files/adguardhome.sysctl','etc/sysctl.d/50-adguardhome.conf','DATA'),
-    ('files/adguardhome.json','etc/capabilities/adguardhome.json','DATA'),('files/adguardhome.defaults','etc/uci-defaults/adguardhome','BIN')
+    ('files/adguardhome.json','etc/capabilities/adguardhome.json','DATA'),('files/adguardhome.defaults','etc/uci-defaults/adguardhome','BIN'),
+    ('files/adguardhome.keep','lib/upgrade/keep.d/adguardhome','DATA'),
+    ('files/jrccp-agh-restore','usr/libexec/jrccp-agh-restore','BIN'),
+    ('files/jrccp-agh-restore.init','etc/init.d/jrccp-agh-restore','BIN')
 ], '  USERID:=adguardhome=853:adguardhome=853')
 clone_dir(root/'feeds/packages/net/adguardhome/files',agh/'files')
+# Keep the official native AGH config and the deliberately staged migration copy.
+edit(agh/'Makefile','PKG_RELEASE:=1\n','PKG_RELEASE:=2\n')
+edit(agh/'Makefile','define Package/adguardhome/conffiles\n','define Package/adguardhome/conffiles\n/etc/adguardhome/adguardhome.yaml\n')
+(agh/'files/adguardhome.keep').write_text('/etc/adguardhome/adguardhome.yaml\n/etc/jrccp/agh-migrate.yaml\n')
+edit(agh/'files/adguardhome.conf',"option work_dir '/var/lib/adguardhome'","option work_dir '/opt/adguardhome/work'")
+shutil.copyfile('scripts/r25/agh-restore.sh',agh/'files/jrccp-agh-restore')
+shutil.copyfile('scripts/r25/agh-restore.init',agh/'files/jrccp-agh-restore.init')
+for script in ('jrccp-agh-restore','jrccp-agh-restore.init'):
+    subprocess.run(['sh','-n',agh/'files'/script],check=True)
+# Use the preflight-proven Docker daemon init against precisely the pinned source.
+dockerd=root/'feeds/packages/utils/dockerd'
+init=dockerd/'files/dockerd.init'
+assert hashlib.sha256(init.read_bytes()).hexdigest()=='36573a8260be9392a9adc1e19a5874480a133681bcfcf08b41a214d2ffbad49b'
+shutil.copyfile('scripts/r25/dockerd-r25.init',init)
+subprocess.run(['sh','-n',init],check=True)
+edit(dockerd/'Makefile','PKG_RELEASE:=1\n','PKG_RELEASE:=2\n')
 member(assets/'agh.tar.gz',{'AdGuardHome'},agh/'AdGuardHome',0o755)
 shutil.copyfile(assets/'agh.LICENSE',agh/'LICENSE.txt')
 fwfiles=['iwlwifi-so-a0-gf-a0-89.ucode','iwlwifi-so-a0-gf-a0.pnvm','LICENCE.iwlwifi_firmware']
@@ -164,3 +183,4 @@ for f in ('jrccp-portmap','jrccp-portmap.init'):
     subprocess.run(['sh','-n',pm/f],check=True)
 assert 'START=10' in (root/'package/base-files/files/etc/init.d/boot').read_text()
 assert 'START=20' in (root/'package/network/config/netifd/files/etc/init.d/network').read_text()
+

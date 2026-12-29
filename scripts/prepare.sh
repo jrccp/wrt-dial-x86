@@ -98,7 +98,7 @@ assert "CONFIG_PACKAGE_daed=y" in c and "CONFIG_DAED_USE_KERNEL_BTF=y" in c and 
 for pkg in ('xtables-legacy','iptables-zz-legacy','ip6tables-zz-legacy','luci-app-argon-config','luci-app-vantage-updater'):
     assert f'CONFIG_PACKAGE_{pkg}=y' not in c and f'CONFIG_PACKAGE_{pkg}=m' not in c, pkg
 c=Path('tmp/.packageinfo').read_text()
-for pkg,version in [('dae','2026.12.27-r1'),('daed','2026.12.27-r1'),('honk','0.1.0_beta8-r1'),('adguardhome','1.0.3-r1'),('luci-app-daede','1.18.0-r1'),('jrccp-ax211-firmware','2026.12.14-r1'),('appfilter','7.0.2-r1')]:
+for pkg,version in [('dae','2026.12.27-r1'),('daed','2026.12.27-r1'),('honk','0.1.0_beta8-r1'),('adguardhome','1.0.3-r2'),('luci-app-daede','1.18.0-r1'),('jrccp-ax211-firmware','2026.12.14-r1'),('appfilter','7.0.2-r1')]:
     assert len(re.findall(r'^Package: '+re.escape(pkg)+r'$',c,re.M))==1,pkg
     marker='Source-Makefile: package/jrccp/'+pkg+'/Makefile\n'
     block=c.split(marker,1)[1].split('\nSource-Makefile:',1)[0]
@@ -117,3 +117,4 @@ for p in paths:
     assert not list(p.rglob('*.rej')),p
     print('Native untouched zero-fuzz kernel patch chain:',p)
 CHECK
+

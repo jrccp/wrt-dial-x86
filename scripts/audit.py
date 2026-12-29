@@ -58,6 +58,10 @@ with (out/'qemu.log').open('w',encoding='utf8') as log:
             'test -s /sys/kernel/btf/vmlinux',
             'test -x /www/cgi-bin/luci',
             'test -x /etc/init.d/dockerd',
+            'test -x /usr/libexec/jrccp-agh-restore && test -x /etc/init.d/jrccp-agh-restore && /etc/init.d/jrccp-agh-restore enabled',
+            'test -s /usr/share/luci/menu.d/luci-app-adguardhome.json',
+            'grep -Fx /etc/adguardhome/adguardhome.yaml /lib/upgrade/keep.d/adguardhome',
+            'grep -Fx /etc/jrccp/agh-migrate.yaml /lib/upgrade/keep.d/adguardhome',
             'test -x /usr/lib/docker/cli-plugins/docker-compose',
             'test -x /usr/bin/util-linux-flock',
             '! pidof dae daed daed-guard honk-core AdGuardHome dockerd oafd >/dev/null',
@@ -111,3 +115,4 @@ with (out/'qemu.log').open('w',encoding='utf8') as log:
         print('BIOS GPT image boot, BTF, supplied payload hashes and safe defaults PASS')
     finally:
         vm.terminate(force=True)
+

@@ -1,0 +1,14 @@
+#!/bin/sh /etc/rc.common
+# One-time native AGH restoration, after network initialization.
+# No daemon and no production changes if there is no deliberately staged copy.
+START=98
+start() {
+	[ -f /etc/jrccp/agh-migrate.yaml ] || return 0
+	/usr/libexec/jrccp-agh-restore || return 1
+	[ ! -e /etc/jrccp/agh-migrate.yaml ] || return 0
+	# Both standard services are enabled by the restore helper. The rcS list
+	# may already have been expanded, so start them on this very first boot.
+	/etc/init.d/adguardhome running || /etc/init.d/adguardhome start
+	/etc/init.d/dockerd running || /etc/init.d/dockerd boot
+	logger -t jrccp-agh 'Native AGH and Docker startup requested after restore.'
+}

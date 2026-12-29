@@ -113,11 +113,11 @@ jobs:
           rm -rf ../audit/actual-root ../audit/actual-root.sqfs
           # Public key only; the signing key stays confined to this build runner.
           sha256sum "$root/etc/apk/keys/public-key.pem" | awk '{print $1}' > ../audit/IMAGE-APK-PUBLIC-KEY-SHA256.txt
-          for pkg in luci ppp-mod-pppoe dae daed luci-app-daede honk luci-app-honk adguardhome appfilter kmod-oaf luci-app-oaf docker dockerd docker-compose luci-app-dockerman curl iwlwifi-firmware-ax210 jrccp-ax211-firmware kmod-iwlwifi luci-theme-bootstrap luci-theme-argon luci-i18n-argon-config-zh-cn luci-theme-vantage luci-i18n-vantage-theme-zh-cn luci-app-vantage luci-i18n-vantage-zh-cn mwan3 luci-app-mwan3 luci-i18n-mwan3-zh-cn iptables-nft ip6tables-nft xtables-nft luci-app-jrccp-multidial kmod-macvlan kmod-veth kmod-mlx5-core kmod-mlxfw kmod-r8125 ethtool pciutils jrccp-portmap; do
+          for pkg in luci ppp-mod-pppoe dae daed luci-app-daede honk luci-app-honk adguardhome luci-app-adguardhome luci-i18n-adguardhome-zh-cn appfilter kmod-oaf luci-app-oaf docker dockerd docker-compose luci-app-dockerman curl iwlwifi-firmware-ax210 jrccp-ax211-firmware kmod-iwlwifi luci-theme-bootstrap luci-theme-argon luci-i18n-argon-config-zh-cn luci-theme-vantage luci-i18n-vantage-theme-zh-cn luci-app-vantage luci-i18n-vantage-zh-cn mwan3 luci-app-mwan3 luci-i18n-mwan3-zh-cn iptables-nft ip6tables-nft xtables-nft luci-app-jrccp-multidial kmod-macvlan kmod-veth kmod-mlx5-core kmod-mlxfw kmod-r8125 ethtool pciutils jrccp-portmap; do
             awk -v p="$pkg" '$1==p{f=1}END{exit !f}' ../audit/IMAGE-PACKAGES.txt || { echo "Missing installed package: $pkg"; exit 1; }
           done
           if grep -E '^(xtables-legacy|iptables-zz-legacy|ip6tables-zz-legacy|luci-app-argon-config|luci-app-vantage-updater) ' ../audit/IMAGE-PACKAGES.txt; then echo 'Forbidden conflicting package installed'; exit 1; fi
-          for spec in 'dae 2026.12.27-r1' 'daed 2026.12.27-r1' 'luci-app-daede 1.18.0-r1' 'honk 0.1.0_beta8-r1' 'adguardhome 1.0.3-r1' 'appfilter 7.0.2-r1' 'docker 29.6.1-r1' 'dockerd 29.6.1-r1' 'docker-compose 5.8.1-r1' 'jrccp-ax211-firmware 2026.12.14-r1'; do
+          for spec in 'dae 2026.12.27-r1' 'daed 2026.12.27-r1' 'luci-app-daede 1.18.0-r1' 'honk 0.1.0_beta8-r1' 'adguardhome 1.0.3-r2' 'appfilter 7.0.2-r1' 'docker 29.6.1-r1' 'dockerd 29.6.1-r2' 'docker-compose 5.8.1-r1' 'luci-app-jrccp-multidial 0.1.0-r3' 'jrccp-ax211-firmware 2026.12.14-r1'; do
             grep -Fx "$spec" ../audit/IMAGE-PACKAGES.txt || { echo "Missing pinned version: $spec"; exit 1; }
           done
           grep -E '^(luci-(base|theme|app-vantage)|mwan3|luci-app-jrccp-multidial) ' ../audit/IMAGE-PACKAGES.txt | tee ../audit/LUCI-MULTIWAN-VERSIONS.txt
@@ -214,3 +214,4 @@ jobs:
             retry.log
           if-no-files-found: ignore
           retention-days: 7
+
