@@ -31,6 +31,7 @@ def web(addr,tag):
     c.request('GET','/cgi-bin/luci/');r=c.getresponse()
     assert r.status==403 and r.getheader('x-luci-login-required')=='yes',(r.status,r.getheaders())
     assert b'luci_password' in r.read();c.close()
+    print('DIRECT_LAN_LUCI_LOGIN_PASS',tag,addr,flush=True)
     with socket.create_connection((addr,22),timeout=5) as s:
         assert s.makefile('rb').readline(256).startswith(b'SSH-')
     print('DIRECT_LAN_LUCI_SSH_PASS',tag,addr,flush=True)
@@ -108,6 +109,8 @@ uci set firewall.r26lan1.forward=ACCEPT
 uci set firewall.r26forward=forwarding
 uci set firewall.r26forward.src=lan1
 uci set firewall.r26forward.dest=wan
+uci -q delete dropbear.@dropbear[0].Interface || :
+uci commit dropbear
 uci commit network
 uci commit firewall
 test ! -e /etc/config/jrccp_portmap
