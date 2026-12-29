@@ -109,6 +109,8 @@ uci -q delete network.@device[0].ports || :
 uci add_list network.@device[0].ports=eth4
 uci set network.wan.device=eth3
 uci set network.wan.proto=none
+uci set network.wan6.device=@rrppp
+uci set network.wan6.auto=0
 uci set network.modem=interface
 uci set network.modem.proto=static
 uci set network.modem.device=eth2
@@ -120,7 +122,7 @@ uci set network.extra.device=eth1
 uci set network.extra.ipaddr=192.168.2.1
 uci set network.extra.netmask=255.255.255.0
 uci set network.lan.device=br-lan.1
-uci set network.lan.ipaddr=192.168.1.1
+uci set network.lan.ipaddr=192.168.1.1/24
 uci set network.lan.ip6assign=64
 uci set network.rrv1=bridge-vlan
 uci set network.rrv1.device=br-lan
@@ -198,7 +200,7 @@ def live(vm,tag,expected):
 uci show jrccp_portmap
 uci show network
 ip -4 -o addr show
-ip -br link
+ip -o link show
 for i in 0 1 2 3 4; do
  n=eth$i
  test "$(cat /sys/class/net/$n/address)" = "$(uci get jrccp_portmap.$n.mac)"
@@ -219,7 +221,7 @@ ip -4 -o addr show eth1 | grep -q '192.168.2.1/24'
 """)
     cmd(vm,'KERNEL','test "$(uname -r)" = '+expected+' && test "$(cat /sys/class/block/sda/sda2/size)" = 8388608')
     cmd(vm,'LATE','i=0; until nft list chain inet fw4 input_lan 2>/dev/null | grep -q R21-first && ip link show br-lan.1 && ip link show br-lan.186; do i=$((i+1)); test "$i" -lt 120 || break; sleep 1; done; test "$i" -lt 120',timeout=260)
-    cmd(vm,'LINKS','ip -br link; ip -br addr; test "$(uci get network.rrppp.dns)" = "192.0.2.90 192.0.2.10" && test "$(uci get network.rrppp.device)" = eth3')
+    cmd(vm,'LINKS','ip -o link show; ip -o addr show; test "$(uci get network.rrppp.dns)" = "192.0.2.90 192.0.2.10" && test "$(uci get network.rrppp.device)" = eth3')
     cmd(vm,'VLAN','test "$(cat /sys/class/net/br-lan/bridge/vlan_filtering)" = 1 && grep -E "br-lan[.]1[[:space:]]*[|][[:space:]]*1[[:space:]]*[|][[:space:]]*br-lan" /proc/net/vlan/config && grep -E "br-lan[.]186[[:space:]]*[|][[:space:]]*186[[:space:]]*[|][[:space:]]*br-lan" /proc/net/vlan/config')
     cmd(vm,'TAGUCI','test "$(uci get network.rrv1.ports)" = "eth4:u*" && test "$(uci get network.rrv186.ports)" = eth4:t')
     cmd(vm,'ORDER',r'''nft list chain inet fw4 input_lan | awk '/R21-first/ && /accept/{a=NR} /R21-second/ && /reject/{b=NR} END{exit !(a && a<b)}' && fw4 check''')
