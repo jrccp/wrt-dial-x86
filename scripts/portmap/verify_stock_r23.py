@@ -59,21 +59,24 @@ def machine(tag,disk,media=None):
     if media:ext+=['-drive',f'file={media},format=raw,if=virtio,readonly=on']
     net=[]
     for i in range(5):
-        backend=('user,id=n0,net=192.168.1.0/24,host=192.168.1.254,restrict=on,hostfwd=tcp:127.0.0.1:18080-192.168.1.1:80,hostfwd=tcp:127.0.0.1:18222-192.168.1.1:22' if i==0 else f'hubport,id=n{i},hubid={i}')
+        backend=('user,id=n0,net=192.168.1.0/24,host=192.168.1.254,restrict=on,hostfwd=tcp:127.0.0.1:18080-192.168.1.1:80,hostfwd=tcp:127.0.0.1:18222-192.168.1.1:22' if i==0 else f'user,id=n{i},net=198.18.{i}.0/24,restrict=on,ipv6=off')
         net+=['-netdev',backend,'-device',f'virtio-net-pci,netdev=n{i},mac=52:54:00:12:34:5{i},addr={0x10+i:x}']
     return start(tag,args(f'file={disk},format=qcow2,if=none,id=sys,discard=unmap,detect-zeroes=unmap',ext,net))
 def ready(vm):
     cmd(vm,'READY','i=0; until pidof uhttpd >/dev/null && ip -o link show eth0 && ip -o link show eth1 && ubus -t 2 list network.interface.lan | grep -q network.interface.lan; do i=$((i+1)); test "$i" -lt 120 || break; sleep 1; done; test "$i" -lt 120',timeout=260)
-def management():
+def management(vm):
     import socket,http.client
+    cmd(vm,'MGMT_SERVICE','ip -4 -o addr show br-lan.1; ip -s link show eth4; netstat -lntp; uci show uhttpd; uci show dropbear; logread | tail -30')
     for i in range(25):
         try:
             c=http.client.HTTPConnection('127.0.0.1',18080,timeout=3)
-            c.request('GET','/'); r=c.getresponse(); assert r.status in (200,301,302,303,307,308,401,403);c.close()
+            c.request('GET','/'); r=c.getresponse(); print('management HTTP status',r.status,flush=True); assert r.status in (200,301,302,303,307,308,401,403);c.close()
             with socket.create_connection(('127.0.0.1',18222),timeout=3) as sock:
-                sock.settimeout(3); assert sock.recv(120).startswith(b'SSH-')
+                sock.settimeout(3); banner=sock.makefile('rb').readline(256); print('management SSH banner',repr(banner),flush=True); assert banner.startswith(b'SSH-')
             print('MAPPED_ETH4_HTTP_SSH_PASS',flush=True);return
-        except (OSError,AssertionError,http.client.HTTPException):time.sleep(2)
+        except (OSError,AssertionError,http.client.HTTPException) as exc:
+            print('management attempt',i+1,type(exc).__name__,repr(exc),flush=True);time.sleep(2)
+    cmd(vm,'MGMT_FAILURE','ip neigh show; ip -s link show eth4; ip -s link show br-lan.1; nft list chain inet fw4 input_lan; logread | tail -50')
     raise AssertionError('no management HTTP/SSH on mapped eth4')
 def filetext(vm,tag,k):
     a=cmd(vm,tag,'od -An -v -tx1 /etc/config/'+k)
@@ -237,6 +240,7 @@ def init():
     try:
         ready(vm);upload(vm,'STOCK_SEED',SEED)
         live(vm,'STOCK_BEFORE','6.12.94')
+        management(vm)
         poweroff(vm)
     finally:end(vm)
     seed.chmod(0o400)
@@ -269,7 +273,7 @@ done
 /etc/init.d/firewall restart
 """)
         before=live(vm,'BEFORE','6.12.94')
-        management()
+        management(vm)
         oldtexts={k:filetext(vm,'OLD_'+k,k) for k in ('dhcp','system','daede','mwan3')}
         assert before==json.loads((lab/'STOCK_BEFORE.json').read_text())
         cmd(vm,'COPY','test "$(cat /sys/class/block/vda/ro)" = 1 && mkdir -p /tmp/media && mount -t ext4 -o ro,noload /dev/vda /tmp/media && cp /tmp/media/image.img.gz /tmp/r21.img.gz && umount /tmp/media && test "$(sha256sum /tmp/r21.img.gz | cut -d" " -f1)" = '+hashv,timeout=480)
@@ -312,7 +316,7 @@ done
             cmd(vm,'PORTMAP','test -e /etc/rc.d/S15jrccp-portmap && logread | grep -q "eth4 identity verified"')
             cmd(vm,'REFUSE_LIVE','! /usr/sbin/jrccp-portmap apply')
             cmd(vm,'CLEAN','test ! -e /usr/bin/rr-old && test ! -e /etc/rr-cache.tmp && test ! -e /boot/sysupgrade.tgz && test ! -e /tmp/sysupgrade.tar && test ! -e /sysupgrade.tgz && test -s /sys/kernel/btf/vmlinux')
-            management()
+            management(vm)
             poweroff(vm)
         finally:end(vm)
     print('R23_STOCK_NATIVE_UPGRADE_FIVE_REVERSED_ROLES_TWO_REBOOTS_PASS',hashv,flush=True)

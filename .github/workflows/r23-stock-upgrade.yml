@@ -33,9 +33,9 @@ jobs:
         run: |
           set -Eeuo pipefail
           export PYTHONPATH="$PWD/scripts"
-          python3 independent-lab/stock-upgrade.py seed | tee independent-lab/seed-result.txt
+          python3 independent-lab/stock-upgrade.py seed 2>&1 | tee independent-lab/seed-result.txt
           hash="$(sha256sum independent-lab/candidate/*.img.gz | cut -d' ' -f1)"
-          JRCCP_PRETEST_ONLY=1 python3 independent-lab/stock-upgrade.py upgrade independent-lab/candidate/NOT-FOR-FLASH-x86-6.18.68.img.gz "$hash" 6.18.68 | tee independent-lab/pretest-result.txt
+          JRCCP_PRETEST_ONLY=1 python3 independent-lab/stock-upgrade.py upgrade independent-lab/candidate/NOT-FOR-FLASH-x86-6.18.68.img.gz "$hash" 6.18.68 2>&1 | tee independent-lab/pretest-result.txt
       - name: Preserve synthetic serial and hash proof
         if: always()
         uses: actions/upload-artifact@v4
