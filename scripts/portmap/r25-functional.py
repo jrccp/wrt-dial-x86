@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""R25 exact-image functional diagnostics; no physical devices or user config."""
+"""R26 exact-image functional diagnostics; no physical devices or user config."""
 import pathlib as P, gzip, hashlib, subprocess as sp, sys, time, shutil
 from labvm import start,cmd,end,args,pexpect
 from stock_boot_readiness import run_script
 p=P.Path(__file__).resolve().parent
 image=p/'candidate/NOT-FOR-FLASH-x86-6.18.68.img.gz'
-assert hashlib.file_digest(image.open('rb'),'sha256').hexdigest()=='afff5f4a8bc1f00c1909c4d6fffb760eb643a09ede4ed957531fba922781ff74'
+assert hashlib.file_digest(image.open('rb'),'sha256').hexdigest()=='b7fa7bc8677c34bba6dbbbe582253b8b4519608c50803f770af26a88bd91646e'
 disk=p/'r25-functional.raw'
 with gzip.open(image,'rb') as i,disk.open('xb') as o:
     while b:=i.read(1024*1024):

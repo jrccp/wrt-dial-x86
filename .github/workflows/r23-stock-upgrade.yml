@@ -1,7 +1,7 @@
-name: R25 exact installed functional and PPPoE verification
+name: R26 exact installed functional and PPPoE verification
 on:
   push:
-    branches: ['verify/r25-exact-functional']
+    branches: ['verify/r26-exact-functional']
 permissions:
   contents: read
   actions: read
@@ -15,18 +15,19 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils python3-pexpect e2fsprogs unzip ppp pppoe
-      - name: Verify exact R25 candidate
+      - name: Verify exact R26 candidate
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -Eeuo pipefail
           mkdir -p independent-lab/candidate
-          curl --fail --silent --show-error --location --retry 2 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/jrccp/wrt-dial-x86/actions/artifacts/18136564094/zip" -o independent-lab/candidate.zip
-          echo 'a44238b3bbcb570390342c6a6bb9a60c966794f83c782646c8de502de7a3219d  independent-lab/candidate.zip' | sha256sum -c
+          curl --fail --silent --show-error --location --retry 2 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/jrccp/wrt-dial-x86/actions/artifacts/18174280223/zip" -o independent-lab/candidate.zip
+          echo '86a6f412ac2384d97dc8494aa953f5567924ca8e09954c85b6ba1cba29fd130d  independent-lab/candidate.zip' | sha256sum -c
           unzip -q independent-lab/candidate.zip -d independent-lab/candidate
           (cd independent-lab/candidate && sha256sum -c SHA256SUMS.txt)
+          echo 'b7fa7bc8677c34bba6dbbbe582253b8b4519608c50803f770af26a88bd91646e  independent-lab/candidate/NOT-FOR-FLASH-x86-6.18.68.img.gz' | sha256sum -c
           cp scripts/portmap/labvm_r23.py independent-lab/labvm.py
-      - name: Exact R25 functional diagnostic without production network
+      - name: Exact R26 functional diagnostic without production network
         run: |
           set -Eeuo pipefail
           export PYTHONPATH="$PWD/scripts"
@@ -48,7 +49,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: r25-functional-diagnostic
+          name: r26-functional-diagnostic
           path: |
             independent-lab/*.log
             independent-lab/*.json
