@@ -1,0 +1,59 @@
+name: Exact R25 manual LAN-WAN swap Web and DAE fault diagnosis
+on:
+  push:
+    branches: ['verify/r26-web-repro']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install isolated QEMU and PPPoE test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils python3-pexpect unzip ppp pppoe
+      - name: Fetch and verify exact previously-delivered R25
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          mkdir -p independent-lab/candidate
+          curl --fail --silent --show-error --location --retry 2 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' 'https://api.github.com/repos/jrccp/wrt-dial-x86/actions/artifacts/18136564094/zip' -o independent-lab/candidate.zip
+          echo 'a44238b3bbcb570390342c6a6bb9a60c966794f83c782646c8de502de7a3219d  independent-lab/candidate.zip' | sha256sum -c
+          unzip -q independent-lab/candidate.zip -d independent-lab/candidate
+          (cd independent-lab/candidate && sha256sum -c SHA256SUMS.txt)
+          cp scripts/portmap/labvm_r23.py independent-lab/labvm.py
+          cp scripts/portmap/verify_r25_manual_web.py independent-lab/
+      - name: Reproduce swapped roles then manual UCI change and stale DAE binding
+        run: |
+          set -Eeuo pipefail
+          export PYTHONPATH="$PWD/scripts"
+          test -z "$(ip -4 route show exact 192.168.1.0/24)"
+          test -z "$(ip -4 route show exact 192.168.0.0/24)"
+          sudo modprobe ppp_generic
+          sudo modprobe pppoe
+          test -c /dev/ppp || sudo mknod /dev/ppp c 108 0
+          for n in r26ppp r26lan r26direct; do sudo ip tuntap add dev "$n" mode tap user "$(id -u)"; sudo ip link set "$n" up; done
+          trap 'for n in r26ppp r26lan r26direct; do sudo ip link del "$n" || true; done' EXIT
+          sudo ip addr add 192.168.1.254/24 dev r26lan
+          sudo ip addr add 192.168.0.254/24 dev r26direct
+          printf '%s\n' noauth noipdefault noccp nodeflate nobsdcomp 'mtu 1492' 'mru 1492' > independent-lab/ppp-options
+          sudo pppoe-server -I r26ppp -L 198.18.2.1 -R 198.18.2.10 -N 8 -O "$PWD/independent-lab/ppp-options"
+          python3 independent-lab/verify_r25_manual_web.py 2>&1 | tee independent-lab/result.txt
+      - name: Print serial diagnostics
+        if: failure()
+        run: |
+          for f in independent-lab/R25_WEB_*.log; do test ! -f "$f" || { echo "==== $f"; tail -n 500 "$f"; }; done
+      - name: Preserve test proof
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: r25-manual-swap-web-proof
+          path: |
+            independent-lab/*.log
+            independent-lab/result.txt
+          if-no-files-found: warn
+          retention-days: 7
