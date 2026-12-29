@@ -78,11 +78,15 @@ def management(vm):
             print('management attempt',i+1,type(exc).__name__,repr(exc),flush=True);time.sleep(2)
     cmd(vm,'MGMT_FAILURE','ip neigh show; cat /sys/class/net/eth4/statistics/rx_packets /sys/class/net/eth4/statistics/tx_packets; nft list chain inet fw4 input_lan; logread | tail -50')
     raise AssertionError('no management HTTP/SSH on mapped eth4')
-def filetext(vm,tag,k):
-    a=cmd(vm,tag,'od -An -v -tx1 /etc/config/'+k)
-    h=' '.join(re.findall(r'^\s*((?:[0-9a-f]{2}[ \t]+)*[0-9a-f]{2})[ \t]*$',a,re.M))
-    assert h
-    return bytes.fromhex(h).decode()
+def filetext(vm,tag,k,expected_sha):
+    # Old stock BusyBox has neither od nor base64. Serial-config fixtures are ASCII.
+    # Delimit actual cat output, then cryptographically verify the original raw bytes.
+    a=cmd(vm,tag,"printf '\\n__CFG_BEGIN__\\n'; cat /etc/config/"+k+" && printf '__CFG_END__\\n'")
+    m=re.search(r'^__CFG_BEGIN__\n(.*?)^__CFG_END__\n',a,re.M|re.S)
+    assert m,(tag,a)
+    raw=m.group(1)
+    assert hashlib.sha256(raw.encode('ascii')).hexdigest()==expected_sha,(tag,repr(raw))
+    return raw
 def poweroff(vm):
     vm.sendline('sync; poweroff');vm.expect(pexpect.EOF,timeout=240)
 def upload(vm,label,script,timeout=420):run_script(vm,label,script.encode('ascii'),timeout)
@@ -278,7 +282,7 @@ done
         # Rebind an address-scoped Dropbear only in this old fixture, never after candidate boot.
         cmd(vm,'OLD_FIXTURE_REBIND_SSH','/etc/init.d/dropbear restart; i=0; until netstat -lntp | grep -q "192.168.1.1:22"; do i=$((i+1)); test "$i" -lt 60 || break; sleep 1; done; test "$i" -lt 60',timeout=180)
         management(vm)
-        oldtexts={k:filetext(vm,'OLD_'+k,k) for k in ('dhcp','system','daede','mwan3')}
+        oldtexts={k:filetext(vm,'OLD_'+k,k,before['RAW-'+k]) for k in ('dhcp','system','daede','mwan3')}
         assert before==json.loads((lab/'STOCK_BEFORE.json').read_text())
         cmd(vm,'COPY','test "$(cat /sys/class/block/vda/ro)" = 1 && mkdir -p /tmp/media && mount -t ext4 -o ro,noload /dev/vda /tmp/media && cp /tmp/media/image.img.gz /tmp/r21.img.gz && umount /tmp/media && test "$(sha256sum /tmp/r21.img.gz | cut -d" " -f1)" = '+hashv,timeout=480)
         cmd(vm,'PRETEST','sysupgrade -T /tmp/r21.img.gz',timeout=480)
@@ -312,7 +316,7 @@ done
                     raw=oldtexts[k]
                     # cmd returns actual shell output, including terminal CR stripped.
                     # Compare expected differences directly against displayed raw bytes.
-                    new=filetext(vm,'NEW_'+k,k)
+                    new=filetext(vm,'NEW_'+k,k,val['RAW-'+k])
                     assert transform(raw)==new,(k,repr(transform(raw)),repr(new))
                 post=val
             else: assert val==post
