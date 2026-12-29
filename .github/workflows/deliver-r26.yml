@@ -1,0 +1,51 @@
+name: Package exact verified R26 test upgrade image (no rebuild)
+on:
+  push:
+    branches: ['deliver/r26-test']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Require all three exact-image CI gates
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          for spec in '52565641245:5fc7b92900f8efdfecb3d2fd9cb041b7bbb80836' '52591859730:cee9789d18ce712d38aec06e31a0fc22601a424c' '52591896061:1ac25818af7671c3aab10277c01247482376cf36'; do
+            rid="${spec%%:*}"; commit="${spec#*:}"
+            curl -fsSL --retry 2 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/jrccp/wrt-dial-x86/actions/runs/$rid" | jq -e --arg c "$commit" '.head_sha==$c and .status=="completed" and .conclusion=="success"'
+          done
+      - name: Fetch exact audited image and verify both hashes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          mkdir -p stage deliver
+          curl -fsSL --retry 2 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' 'https://api.github.com/repos/jrccp/wrt-dial-x86/actions/artifacts/18174280223/zip' -o stage/candidate.zip
+          echo '86a6f412ac2384d97dc8494aa953f5567924ca8e09954c85b6ba1cba29fd130d  stage/candidate.zip' | sha256sum -c
+          unzip -q stage/candidate.zip -d stage
+          (cd stage && sha256sum -c SHA256SUMS.txt)
+          echo 'b7fa7bc8677c34bba6dbbbe582253b8b4519608c50803f770af26a88bd91646e  stage/NOT-FOR-FLASH-x86-6.18.68.img.gz' | sha256sum -c
+          name=immortalwrt-jrccp-x86-64-generic-squashfs-combined-efi-6.18.68-r26-test.img.gz
+          cp "stage/NOT-FOR-FLASH-x86-6.18.68.img.gz" "deliver/$name"
+          cmp "stage/NOT-FOR-FLASH-x86-6.18.68.img.gz" "deliver/$name"
+          (cd deliver && sha256sum "$name" > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+          cat >deliver/README.txt <<'README'
+          R26 test upgrade, not a formal release. Identical bytes to independently verified R26 image.
+          Linux 6.18.68; SquashFS combined EFI/GPT image with BIOS boot validation.
+          Gates: main build 52565641245; stock upgrade 52591859730; exact functional 52591896061.
+          QEMU used synthetic NICs and isolated PPPoE, not the physical RTL8125/Mellanox VF, real ISP, or private DAE config.
+          First back up PVE VM and the current AGH Docker volume configuration separately. Test an isolated clone; use sysupgrade -T and normal LuCI keep-settings upgrade, never force. Do not upgrade the production router before backing up private AGH config and physical network validation.
+          README
+      - name: Upload verified test firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: immortalwrt-jrccp-x86-64-6.18.68-r26-test
+          path: deliver/
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
