@@ -1,0 +1,39 @@
+name: R23 isolated portmap diagnostic
+on:
+  push:
+    branches: ['verify/r23-portmap-debug']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  debug:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Isolated QEMU dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils python3-pexpect unzip
+      - name: Fetch exact failed candidate and diagnose two boots
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          mkdir -p audit candidate
+          curl -fsSL --retry 2 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/jrccp/wrt-dial-x86/actions/artifacts/18105058536/zip" -o candidate.zip
+          echo '0943cb99e49360f0bcb95f6cc916138442098ed3f6640f45b96327fb4d611f3a  candidate.zip' | sha256sum -c
+          unzip -q candidate.zip -d candidate
+          (cd candidate && sha256sum -c SHA256SUMS.txt)
+          gzip -dc candidate/*.img.gz | dd of=audit/audit.raw conv=sparse bs=1M status=none
+          PYTHONPATH=scripts python3 scripts/portmap/debug_r23.py audit | tee audit/RESULT.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r23-portmap-diagnostic
+          path: |
+            audit/*.log
+            audit/*.txt
+            candidate/SHA256SUMS.txt
+          if-no-files-found: warn
+          retention-days: 7
