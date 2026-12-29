@@ -1,79 +1,62 @@
-name: R25 exact-image stock native-upgrade and plugin gate
+name: R26 official old-stock no-map real-topology seed gate
 on:
   push:
-    branches: ['verify/r25-stock-upgrade']
+    branches: ['verify/r26-stock-upgrade']
 permissions:
   contents: read
   actions: read
 jobs:
   stock-upgrade:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - name: Install isolated fixture dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils python3-pexpect e2fsprogs unzip tcpdump
-      - name: Fetch exact official old stock and verify input
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils python3-pexpect e2fsprogs unzip ppp pppoe
+      - name: Fetch and verify exact official old stock
         run: |
           set -Eeuo pipefail
           mkdir -p independent-lab
           curl --fail --silent --show-error --location --retry 2 'https://downloads.immortalwrt.org/releases/25.12.1/targets/x86/64/immortalwrt-25.12.1-x86-64-generic-squashfs-combined-efi.img.gz' -o independent-lab/old.img.gz
           echo 'c04ea7cfbbdb49b4c834b87053d7e21cfa11c83f1f56503e52488e5ec9e5f665  independent-lab/old.img.gz' | sha256sum -c
           cp scripts/portmap/labvm_r23.py independent-lab/labvm.py
-          cp scripts/portmap/verify_stock_r25.py independent-lab/stock-upgrade.py
-      - name: Download exact completed R25 candidate and verify both hashes
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -Eeuo pipefail
-          curl --fail --silent --show-error --location --retry 2 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' 'https://api.github.com/repos/jrccp/wrt-dial-x86/actions/artifacts/18136564094/zip' -o independent-lab/candidate.zip
-          echo 'a44238b3bbcb570390342c6a6bb9a60c966794f83c782646c8de502de7a3219d  independent-lab/candidate.zip' | sha256sum -c
-          unzip -q independent-lab/candidate.zip -d independent-lab/candidate
-          echo 'afff5f4a8bc1f00c1909c4d6fffb760eb643a09ede4ed957531fba922781ff74  independent-lab/candidate/NOT-FOR-FLASH-x86-6.18.68.img.gz' | sha256sum -c
-      - name: Establish isolated Ethernet LAN test peer (no hostfwd)
+          cp scripts/portmap/verify_stock_r26.py independent-lab/stock-upgrade.py
+      - name: Establish isolated Ethernet LAN and PPPoE peers
         run: |
           set -Eeuo pipefail
           test -z "$(ip -4 route show exact 192.168.1.0/24)"
-          sudo ip tuntap add dev r25stock mode tap user "$(id -u)"
+          test -z "$(ip -4 route show exact 192.168.0.0/24)"
+          sudo modprobe ppp_generic
+          sudo modprobe pppoe
+          test -c /dev/ppp || sudo mknod /dev/ppp c 108 0
+          for n in r26ppp r25stock r26direct; do sudo ip tuntap add dev "$n" mode tap user "$(id -u)"; sudo ip link set "$n" up; done
           sudo ip addr add 192.168.1.254/24 dev r25stock
-          sudo ip link set r25stock up
-          ip -4 route get 192.168.1.1 | grep -q 'dev r25stock'
-          ip -4 addr show dev r25stock
-      - name: Old five-NIC stock fixture and exact AGH private-staging backup list
+          sudo ip addr add 192.168.0.254/24 dev r26direct
+          printf '%s\n' noauth noipdefault noccp nodeflate nobsdcomp 'mtu 1492' 'mru 1492' > independent-lab/ppp-options
+          sudo pppoe-server -I r26ppp -L 198.18.2.1 -R 198.18.2.10 -N 8 -O "$PWD/independent-lab/ppp-options"
+      - name: Old five-port stock fixture, no identity map, actual logical topology
         run: |
           set -Eeuo pipefail
           export PYTHONPATH="$PWD/scripts"
           python3 independent-lab/stock-upgrade.py seed 2>&1 | tee independent-lab/seed-result.txt
-      - name: Run normal native upgrade and actual plugin tests on exact R25
-        run: |
-          set -Eeuo pipefail
-          export PYTHONPATH="$PWD/scripts"
-          sudo tcpdump -n -i r25stock -U -w "$PWD/independent-lab/lan-dns.pcap" 'port 5353 or port 8080' >/tmp/r25-tcpdump.log 2>&1 &
-          capture=$!
-          trap 'sudo kill "$capture" 2>/dev/null || true; wait "$capture" || true; sudo chmod a+r independent-lab/lan-dns.pcap 2>/dev/null || true' EXIT
-          python3 independent-lab/stock-upgrade.py upgrade "$PWD/independent-lab/candidate/NOT-FOR-FLASH-x86-6.18.68.img.gz" afff5f4a8bc1f00c1909c4d6fffb760eb643a09ede4ed957531fba922781ff74 6.18.68 2>&1 | tee independent-lab/upgrade-result.txt
-      - name: Print isolated serial diagnostics on failure
+      - name: Print synthetic guest diagnostic serial
         if: failure()
         run: |
           for f in independent-lab/R21_STOCK_*.log; do test ! -f "$f" || { echo "==== $f"; tail -n 1000 "$f"; }; done
-      - name: Print LAN packet evidence and clean isolated tap
+      - name: Clean isolated interfaces
         if: always()
         run: |
-          test ! -f independent-lab/lan-dns.pcap || sudo tcpdump -nn -r independent-lab/lan-dns.pcap | tail -80
-          sudo ip link del r25stock || true
-      - name: Preserve exact upgrade and plugin proof
+          for n in r26ppp r25stock r26direct; do sudo ip link del "$n" || true; done
+      - name: Preserve old-stock evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: r25-exact-stock-upgrade-proof
+          name: r26-stock-seed-proof
           path: |
             independent-lab/*.log
             independent-lab/*.json
             independent-lab/*-result.txt
-            independent-lab/candidate/SHA256SUMS.txt
-            independent-lab/lan-dns.pcap
           if-no-files-found: warn
           retention-days: 7
-
