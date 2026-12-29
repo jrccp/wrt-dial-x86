@@ -32,6 +32,10 @@ jobs:
           export PYTHONPATH="$PWD/scripts"
           cp scripts/portmap/r24-functional.py independent-lab/r24-functional.py
           python3 independent-lab/r24-functional.py 2>&1 | tee independent-lab/functional-result.txt
+      - name: Print synthetic guest diagnostic serial
+        if: always()
+        run: |
+          test ! -f independent-lab/R24-FUNCTIONAL.log || tail -n 1400 independent-lab/R24-FUNCTIONAL.log
       - name: Preserve synthetic serial and hash proof
         if: always()
         uses: actions/upload-artifact@v4
