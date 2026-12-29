@@ -172,6 +172,7 @@ uci set firewall.r26forward.src=lan1
 uci set firewall.r26forward.dest=wan
 # Older stock may have address-scoped ssh; actual site listens on wildcard.
 uci -q delete dropbear.@dropbear[0].Interface || :
+uci -q delete dropbear.@dropbear[0].DirectInterface || :
 for rule in first second; do
  uci set firewall.rr_$rule=rule
  uci set firewall.rr_$rule.name=R21-$rule
@@ -290,7 +291,7 @@ ip -4 -o addr show eth2 | grep -q '192.168.8.2/24'
     else:
         upload(vm,'NEW_MAP',r"""set -e
 test -s /etc/config/jrccp_portmap
-test "$(stat -c %a /etc/config/jrccp_portmap)" = 600
+test "$(ls -l /etc/config/jrccp_portmap | awk '{print $1}')" = -rw-------
 for i in 0 1 2 3 4; do n=eth$i; test "$(uci get jrccp_portmap.$n.mac)" = "$(cat /sys/class/net/$n/address)"; done
 sysupgrade -l | grep -Eq '^/?etc/config/jrccp_portmap$'
 """)
@@ -424,11 +425,14 @@ done
 def dae_web(vm,tag):
     # Real product DAE kernel attachment with the exact LAN/WAN interface names,
     # synthetic direct-only config and controlled local DNS. No user credentials.
+    cmd(vm,'MOUNT_DIAG_MEDIA','test "$(cat /sys/class/block/vda/ro)" = 1 && mkdir -p /tmp/r26diag && mount -t ext4 -o ro,noload /dev/vda /tmp/r26diag && test -x /tmp/r26diag/tcprobe')
     upload(vm,'DAE_START',r"""set -eux
+umask 077
 cat >/tmp/r26-attach.dae <<'DAE'
 global {
   log_level: info
   auto_config_kernel_parameter: true
+  disable_waiting_network: true
   lan_interface: eth4
   wan_interface: pppoe-wan
   fallback_resolver: '127.0.0.1:1856'
@@ -439,7 +443,9 @@ dns {
     local: 'udp://127.0.0.1:1856'
   }
   routing {
-    request { fallback: local }
+    request {
+      fallback: local
+    }
   }
 }
 routing {
@@ -450,20 +456,24 @@ DAE
 /usr/bin/dae run -c /tmp/r26-attach.dae >/tmp/r26-dae.log 2>&1 &
 echo $! >/tmp/r26-dae.pid
 i=0
-until tc filter show dev eth4 ingress | grep -Eq 'tproxy_lan|dae_lan' && tc filter show dev pppoe-wan ingress | grep -Eq 'tproxy_wan|dae_wan'; do
+until /tmp/r26diag/tcprobe eth4 ingress && /tmp/r26diag/tcprobe pppoe-wan ingress; do
  i=$((i+1)); if [ "$i" -ge 60 ]; then cat /tmp/r26-dae.log; exit 1; fi; sleep 1
 done
-tc filter show dev eth4 ingress
-tc filter show dev eth4 egress
-tc filter show dev pppoe-wan ingress
-tc filter show dev pppoe-wan egress
+/tmp/r26diag/tcprobe eth4 ingress
+/tmp/r26diag/tcprobe eth4 egress
+/tmp/r26diag/tcprobe pppoe-wan ingress
+/tmp/r26diag/tcprobe pppoe-wan egress
+tc filter show dev eth4 ingress || :
+tc filter show dev eth4 egress || :
+tc filter show dev pppoe-wan ingress || :
+tc filter show dev pppoe-wan egress || :
 """,180)
     try:
         management(vm)
         dns_over_client(tag+'DAE')
         print('REAL_DAE_ETH4_PPPOE_WEB_AND_DNS_PASS',tag,flush=True)
     finally:
-        cmd(vm,'DAE_STOP','kill "$(cat /tmp/r26-dae.pid)" && sleep 3; cat /tmp/r26-dae.log | tail -40')
+        cmd(vm,'DAE_STOP','kill "$(cat /tmp/r26-dae.pid)" && sleep 3; cat /tmp/r26-dae.log | tail -40; umount /tmp/r26diag')
 
 def candidate(file,hashv,kernel):
     file=P.Path(file).resolve()
@@ -473,6 +483,7 @@ def candidate(file,hashv,kernel):
     disk=work/'upgrade.qcow2';newcow(disk,seed,'qcow2')
     media=work/'source.ext4';stage=work/'stage';stage.mkdir()
     shutil.copyfile(file,stage/'image.img.gz')
+    sp.run(['gcc','-O2','-static','-Wall','-Wextra','-Werror',str(lab/'tcprobe.c'),'-o',str(stage/'tcprobe')],check=True)
     with media.open('xb') as f:f.truncate(max(128*1024*1024, file.stat().st_size*2+32*1024*1024))
     run('mke2fs','-q','-t','ext4','-m','0','-L','R21source','-d',str(stage),str(media));media.chmod(0o400)
     vm=machine('R21_STOCK_BEFORE',disk,media)

@@ -1,4 +1,4 @@
-name: R26 official old-stock no-map real-topology seed gate
+name: R26 exact-image no-map stock upgrade and real-topology gate
 on:
   push:
     branches: ['verify/r26-stock-upgrade']
@@ -8,13 +8,13 @@ permissions:
 jobs:
   stock-upgrade:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v4
       - name: Install isolated fixture dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils python3-pexpect e2fsprogs unzip ppp pppoe
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils python3-pexpect e2fsprogs unzip ppp pppoe gcc libc6-dev tcpdump
       - name: Fetch and verify exact official old stock
         run: |
           set -Eeuo pipefail
@@ -23,6 +23,17 @@ jobs:
           echo 'c04ea7cfbbdb49b4c834b87053d7e21cfa11c83f1f56503e52488e5ec9e5f665  independent-lab/old.img.gz' | sha256sum -c
           cp scripts/portmap/labvm_r23.py independent-lab/labvm.py
           cp scripts/portmap/verify_stock_r26.py independent-lab/stock-upgrade.py
+          cp scripts/portmap/tcprobe.c independent-lab/tcprobe.c
+      - name: Verify exact R26 candidate archive and image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          curl --fail --silent --show-error --location --retry 2 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' 'https://api.github.com/repos/jrccp/wrt-dial-x86/actions/artifacts/18174280223/zip' -o independent-lab/candidate.zip
+          echo '86a6f412ac2384d97dc8494aa953f5567924ca8e09954c85b6ba1cba29fd130d  independent-lab/candidate.zip' | sha256sum -c
+          unzip -q independent-lab/candidate.zip -d independent-lab/candidate
+          (cd independent-lab/candidate && sha256sum -c SHA256SUMS.txt)
+          echo 'b7fa7bc8677c34bba6dbbbe582253b8b4519608c50803f770af26a88bd91646e  independent-lab/candidate/NOT-FOR-FLASH-x86-6.18.68.img.gz' | sha256sum -c
       - name: Establish isolated Ethernet LAN and PPPoE peers
         run: |
           set -Eeuo pipefail
@@ -41,6 +52,14 @@ jobs:
           set -Eeuo pipefail
           export PYTHONPATH="$PWD/scripts"
           python3 independent-lab/stock-upgrade.py seed 2>&1 | tee independent-lab/seed-result.txt
+      - name: Upgrade the old fixture normally and test exact R26 product
+        run: |
+          set -Eeuo pipefail
+          export PYTHONPATH="$PWD/scripts"
+          sudo tcpdump -n -i r25stock -U -w "$PWD/independent-lab/lan-dns.pcap" 'port 5353 or port 8080 or port 80 or port 22' >/tmp/r26-tcpdump.log 2>&1 &
+          capture=$!
+          trap 'sudo kill "$capture" 2>/dev/null || true; wait "$capture" || true; sudo chmod a+r independent-lab/lan-dns.pcap 2>/dev/null || true' EXIT
+          python3 independent-lab/stock-upgrade.py upgrade "$PWD/independent-lab/candidate/NOT-FOR-FLASH-x86-6.18.68.img.gz" b7fa7bc8677c34bba6dbbbe582253b8b4519608c50803f770af26a88bd91646e 6.18.68 2>&1 | tee independent-lab/upgrade-result.txt
       - name: Print synthetic guest diagnostic serial
         if: failure()
         run: |
@@ -49,14 +68,17 @@ jobs:
         if: always()
         run: |
           for n in r26ppp r25stock r26direct; do sudo ip link del "$n" || true; done
-      - name: Preserve old-stock evidence
+      - name: Preserve exact stock upgrade evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: r26-stock-seed-proof
+          name: r26-stock-upgrade-proof
           path: |
             independent-lab/*.log
             independent-lab/*.json
             independent-lab/*-result.txt
+            independent-lab/candidate/SHA256SUMS.txt
+            independent-lab/lan-dns.pcap
           if-no-files-found: warn
           retention-days: 7
+
