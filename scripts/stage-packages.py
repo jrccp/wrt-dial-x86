@@ -176,11 +176,13 @@ assert a.count("option enable 1")==2 and a.count("option enable '1'")==2
 p.write_text(a.replace("option enable 1","option enable 0").replace("option enable '1'","option enable '0'"))
 subprocess.run(['sh','-n',p],check=True)
 # Boot-only identity mapping. No actual machine MACs or network configs in this repository.
-pm=package('jrccp-portmap','1.0.0','Persistent PCI Ethernet identity mapping','GPL-2.0-only','@TARGET_x86_64 +ip-full',[
-    ('jrccp-portmap','usr/sbin/jrccp-portmap','BIN'),('jrccp-portmap.init','etc/init.d/jrccp-portmap','BIN')])
+pm=package('jrccp-portmap','1.1.0','Persistent PCI Ethernet identity mapping','GPL-2.0-only','@TARGET_x86_64 +ip-full',[
+    ('jrccp-portmap','usr/sbin/jrccp-portmap','BIN'),('jrccp-portmap.init','etc/init.d/jrccp-portmap','BIN'),
+    ('pve-five-port.profile','usr/share/jrccp-portmap/pve-five-port.profile','DATA')])
 for f in ('jrccp-portmap','jrccp-portmap.init'):
     shutil.copyfile(Path('scripts/portmap')/f, pm/f)
     subprocess.run(['sh','-n',pm/f],check=True)
+shutil.copyfile(Path('scripts/portmap/pve-five-port.profile'), pm/'pve-five-port.profile')
 assert 'START=10' in (root/'package/base-files/files/etc/init.d/boot').read_text()
 assert 'START=20' in (root/'package/network/config/netifd/files/etc/init.d/network').read_text()
 
