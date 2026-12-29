@@ -115,6 +115,18 @@ conflicts() {
             [ "$(u get "network.$q.name")" = "$n" ] || continue
             [ "$q" = "${PREFIX}_d$j" ] && is_owned "$q" || return 1
         done
+        # Default pppoe-$UCI_SECTION is truncated to 15 bytes by pppd; reserve
+        # a distinct explicit short PPP interface name for each owned session.
+        pn="pppoe-jrccp$j"
+        if [ -e "$sysnet/$pn" ]; then
+            is_owned "${PREFIX}_w$j" && [ "$(u get "network.${PREFIX}_w$j.pppname")" = "$pn" ] || return 1
+        fi
+        for q in $(sections network interface); do
+            qpn=$(u get "network.$q.pppname")
+            if [ -z "$qpn" ] && [ "$(u get "network.$q.proto")" = pppoe ]; then qpn="pppoe-$q"; fi
+            [ "$qpn" = "$pn" ] || continue
+            [ "$q" = "${PREFIX}_w$j" ] && is_owned "$q" || return 1
+        done
     done
     return 0
 }
@@ -172,6 +184,7 @@ apply() {
             setopt "network.$d.ifname" "$srcdev" && setopt "network.$d.mode" vepa &&
             setopt "network.$d.jrccp_owner" "$owner" &&
             setopt "network.$w.device" "$m" && setopt "network.$w.proto" pppoe &&
+            setopt "network.$w.pppname" "pppoe-jrccp$j" &&
             setopt "network.$w.jrccp_owner" "$owner" && setopt "network.$w.jrccp_source" "$src" &&
             setopt "network.$w.auto" 1 && setopt "network.$w.ipv6" 0 &&
             setopt "network.$w.defaultroute" 1 && setopt "network.$w.ip4table" 500 && setopt "network.$w.peerdns" 0 &&
@@ -209,6 +222,7 @@ apply() {
             [ "$(stage_get "network.$w.jrccp_source")" = "$src" ] &&
             [ "$(stage_get "network.$w.proto")" = pppoe ] &&
             [ "$(stage_get "network.$w.device")" = "$m" ] &&
+            [ "$(stage_get "network.$w.pppname")" = "pppoe-jrccp$j" ] &&
             [ "$(stage_get "network.$w.defaultroute")" = 1 ] &&
             [ "$(stage_get "network.$w.ip4table")" = 500 ] &&
             [ "$(stage_get "network.$w.peerdns")" = 0 ] &&

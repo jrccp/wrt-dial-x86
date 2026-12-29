@@ -218,6 +218,9 @@ for p in 2 3; do
  test "$(uci get network.$w.defaultroute)" = 1
  test "$(uci get network.$w.ip4table)" = 500
  test "$(uci get network.$w.peerdns)" = 0
+ test "$(uci get network.$w.pppname)" = "pppoe-jrccp$p"
+ test "$(ubus call network.interface.$w status | jsonfilter -e '@.l3_device')" = "pppoe-jrccp$p"
+ ip link show pppoe-jrccp$p
  ip link show jrccp_md$p
  ubus call network.interface.$w status
 done
