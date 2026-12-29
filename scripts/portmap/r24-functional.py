@@ -204,6 +204,25 @@ i=0; until up wan; do i=$((i+1)); if [ "$i" -ge 60 ]; then logread | tail -90; e
 ubus call jrccp.multidial apply '{"wan":"wan","count":3}' | tee /tmp/multi-apply
 test "$(jsonfilter -i /tmp/multi-apply -e '@.ok')" = true
 test "$(jsonfilter -i /tmp/multi-apply -e '@.changed')" = true
+echo MULTI_CONFIG_AFTER_RPC
+uci -q show network | grep -E 'jrccp_md|network.wan' || true
+grep -A8 -B2 'jrccp_md' /etc/config/network || true
+uci -q changes network || true
+ubus list 'network.interface.*'
+if ! uci -q get network.jrccp_md_w2; then
+ echo MULTI_RPC_FILE_NOT_COMMITTED
+ cp /usr/libexec/rpcd/jrccp.multidial /tmp/multi-debug
+ sed -i 's@cleanup() {.*@cleanup() { [ -z "$tmp" ] || { echo STAGED_FILES >\\&2; ls -la "$tmp" "$tmp/stage" "$tmp/delta" >\\&2; cat "$tmp/batch" "$tmp/stage/network" >\\&2; }; rmdir /var/lock/jrccp-multidial 2>/dev/null; }@' /tmp/multi-debug
+ printf '%s\n' '{"wan":"wan","count":3}' | sh -x /tmp/multi-debug call apply || true
+ echo MULTI_CONFIG_AFTER_DIRECT
+ uci -q show network | grep -E 'jrccp_md|network.wan' || true
+ grep -A8 -B2 'jrccp_md' /etc/config/network || true
+ uci -q changes network || true
+ exit 1
+fi
+ubus call network reload
+sleep 3
+ubus list 'network.interface.*'
 for p in 2 3; do
  w=jrccp_md_w$p
  i=0; until up "$w"; do i=$((i+1)); if [ "$i" -ge 60 ]; then logread | tail -90; exit 1; fi; sleep 2; done
