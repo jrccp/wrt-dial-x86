@@ -110,6 +110,7 @@ uci set firewall.r26forward=forwarding
 uci set firewall.r26forward.src=lan1
 uci set firewall.r26forward.dest=wan
 uci -q delete dropbear.@dropbear[0].Interface || :
+uci -q delete dropbear.@dropbear[0].DirectInterface || :
 uci commit dropbear
 uci commit network
 uci commit firewall
@@ -141,6 +142,8 @@ nft list chain inet fw4 input | grep -E 'iifname "br-lan1".*jump input_lan1'
 i=0; until [ "$(ubus call network.interface.wan status | jsonfilter -e '@.up')" = true ]; do i=$((i+1)); if [ "$i" -ge 60 ]; then logread | tail -100; exit 1; fi; sleep 2; done
 test "$(ubus call network.interface.wan status | jsonfilter -e '@.device')" = eth3
 test "$(ubus call network.interface.wan status | jsonfilter -e '@.l3_device')" = pppoe-wan
+uci show dropbear
+netstat -lntp | grep ':22 '
 ! /usr/sbin/jrccp-portmap apply
 logread | grep jrccp-portmap
 ''',280)
